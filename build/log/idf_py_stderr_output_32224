@@ -1,0 +1,52 @@
+Command: C:\Espressif\python_env\idf5.5_py3.11_env\Scripts\python.exe C:\Espressif\frameworks\esp-idf-v5.5.1\tools/idf_monitor.py -p COM6 -b 115200 --toolchain-prefix xtensa-esp32-elf- --target esp32 --revision 0 C:\Users\zuzia\workspace\Wifi\build\app-template.elf C:\Users\zuzia\workspace\Wifi\build\bootloader\bootloader.elf --force-color -m 'C:\Espressif\python_env\idf5.5_py3.11_env\Scripts\python.exe' 'C:\Espressif\frameworks\esp-idf-v5.5.1\tools\idf.py' '-p' 'COM6'
+[0;33m--- Warning: GDB cannot open serial ports accessed as COMx[0m
+[0;33m--- Using \\.\COM6 instead...[0m
+[0;33m--- esp-idf-monitor 1.8.0 on \\.\COM6 115200[0m
+[0;33m--- Quit: Ctrl+] | Menu: Ctrl+T | Help: Ctrl+T followed by Ctrl+H[0m
+[0m--- 0x40080400: [0;33m_invalid_pc_placeholder[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m2235[0m
+[0m--- 0x40080638: [0;33mcall_start_cpu0[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/bootloader/subproject/main/bootloader_start.c[0m[0m:[1;31m25[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d8045: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m43[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d804e: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m46[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d8045: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m43[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d8045: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m43[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d8051: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m46[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d8051: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m46[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d8045: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m43[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d804e: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m46[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d8045: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m43[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d804e: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m46[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m--- 0x40083f9a: [0;33mesp_crosscore_isr[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/esp_system/crosscore_int.c[0m[0m:[1;31m74[0m
+[0m--- 0x40082ea9: [0;33m_xt_lowint1[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/xtensa/xtensa_vectors.S[0m[0m:[1;31m1240[0m
+[0m--- 0x400d8045: [0;33mled_blink_task[0m[0m at [0;32mC:/Users/zuzia/workspace/Wifi/main/main.c[0m[0m:[1;31m43[0m
+[0m--- 0x40089731: [0;33mvPortTaskWrapper[0m[0m at [0;32mC:/Espressif/frameworks/esp-idf-v5.5.1/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c[0m[0m:[1;31m139[0m
+[0m
