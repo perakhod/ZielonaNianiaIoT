@@ -1,11 +1,17 @@
-ESP-IDF template app
-====================
+## Zielona Niania
 
-This is a template application to be used with [Espressif IoT Development Framework](https://github.com/espressif/esp-idf).
+Projekt inteligentnej opiekunki dla roślin doniczkowych.
 
-Please check [ESP-IDF docs](https://docs.espressif.com/projects/esp-idf/en/latest/get-started/index.html) for getting started instructions.
+Autorzy: Anna Moroń, Katsiaryna Naumovich, Zuzanna pawłowska, Anton Perakhod
 
-*Code in this repository is in the Public Domain (or CC0 licensed, at your option.)
-Unless required by applicable law or agreed to in writing, this
-software is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-CONDITIONS OF ANY KIND, either express or implied.*
+#### Projekt
+
+Przygotowywujemy projekt urządzenia IoT, bazującego na płytce ESP32.
+
+Urządzenie będzie wyposażone w: kamerę, czujnik wilgotności gleby, czujnik odległości (do określania poziomu wody w zbiorniku), pompkę perystaltyczną oraz buzzer.
+
+Z projektem zostanie zintegrowana aplikacja mobilna.
+
+#### Aktualny postęp prac
+
+Aktualnie zaimplementowano połączenie płytki z wifi, pozwalające na pobranie pobieranie danych z przykładowego serwera http. Dodatkowo w przypadku rozłączenia się płytki z wifi sygnalizujemy to miganiem diody LED.

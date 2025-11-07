@@ -435,8 +435,8 @@ CONFIG_PARTITION_TABLE_MD5=y
 #
 # Example Configuration
 #
-CONFIG_ESP_WIFI_SSID="Zuzanka"
-CONFIG_ESP_WIFI_PASSWORD="123456789"
+CONFIG_ESP_WIFI_SSID="Koootspot"
+CONFIG_ESP_WIFI_PASSWORD="Kooot35!"
 # end of Example Configuration
 
 #

@@ -147,6 +147,7 @@ static void wifi_event_handler(void *event_handler_arg, esp_event_base_t event_b
 	} 
 	else if (event_id == WIFI_EVENT_STA_CONNECTED) {
   		printf("WiFi CONNECTED\n");
+        wifi_connected = true;
 	} 
 	else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
   		printf("WiFi NOT CONNECTED\n");
@@ -180,8 +181,8 @@ void setup(void) {
 
 	wifi_config_t wifi_config = {
         .sta = {
-            .ssid = "Zuzanka",
-            .password = "123456789",
+            .ssid = "Koootspot",
+            .password = "Kooot35!",
         },
     };
 	
