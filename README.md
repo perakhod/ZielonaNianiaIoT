@@ -2,15 +2,13 @@
 
 Projekt inteligentnej opiekunki dla roślin doniczkowych.
 
-Autorzy: Anna Moroń, Katsiaryna Naumovich, Zuzanna pawłowska, Anton Perakhod
+Autorzy: Anna Moroń, Katsiaryna Naumovich, Zuzanna Pawłowska, Anton Perakhod
 
 #### Projekt
 
 Przygotowywujemy projekt urządzenia IoT, bazującego na płytce ESP32.
 
 Urządzenie będzie wyposażone w: kamerę, czujnik wilgotności gleby, czujnik odległości (do określania poziomu wody w zbiorniku), pompkę perystaltyczną oraz buzzer.
-
-Z projektem zostanie zintegrowana aplikacja mobilna.
 
 #### Aktualny postęp prac
 
