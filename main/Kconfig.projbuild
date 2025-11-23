@@ -1,14 +1,33 @@
-# put here your custom config value
-menu "Example Configuration"
-config ESP_WIFI_SSID
-    string "WiFi SSID"
-    default "myssid"
-    help
-	SSID (network name) for the example to connect to.
+menu "Device Configuration"
 
-config ESP_WIFI_PASSWORD
-    string "WiFi Password"
-    default "mypassword"
+config APP_WIFI_SSID
+    string "WiFi SSID"
+    default "Katrin S21 FE"
     help
-	WiFi password (WPA or WPA2) for the example to use.
+      SSID (network name) for the example to connect to.
+
+config APP_WIFI_PASSWORD
+    string "WiFi Password"
+    default "ahqp8238"
+    help
+      WiFi password (WPA or WPA2) for the example to use.
+
+config APP_MQTT_BROKER_URI
+    string "MQTT broker URI"
+    default "mqtt://192.168.71.171:1883"
+    help
+      Full broker URI, e.g. mqtt://host:1883 or mqtts://host:8883.
+
+config APP_MQTT_USER_ID
+    string "MQTT user ID (topic prefix)"
+    default "user01"
+    help
+      Used to build topic prefix users/<user>/devices/<device>/...
+
+config APP_MQTT_DEVICE_ID
+    string "MQTT device ID (topic prefix)"
+    default "device01"
+    help
+      Used to build topic prefix users/<user>/devices/<device>/...
+
 endmenu
