@@ -8,7 +8,7 @@ import paho.mqtt.client as mqtt
 
 # Parametry połączenia z brokerem -> do ustawienia
 BROKER_HOST = "192.168.71.171"
-BROKER_PORT = 1883               # 8883 dla TLS
+BROKER_PORT = 1883
 MQTT_USER = None 
 MQTT_PASS = None
 
@@ -59,11 +59,6 @@ def main():
     client.on_connect = on_connect
     client.on_message = on_message
     client.on_disconnect = on_disconnect
-
-    # TLS (mqtts://)
-    # import ssl
-    # client.tls_set(ca_certs="ca.crt", certfile=None, keyfile=None,
-    #                tls_version=ssl.PROTOCOL_TLS_CLIENT)
 
     install_signal_handlers(client)
     client.connect(BROKER_HOST, BROKER_PORT, keepalive=60)
