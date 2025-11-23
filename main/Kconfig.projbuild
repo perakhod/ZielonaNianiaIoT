@@ -16,7 +16,7 @@ config APP_MQTT_BROKER_URI
     string "MQTT broker URI"
     default "mqtt://192.168.71.171:1883"
     help
-      Full broker URI, e.g. mqtt://host:1883 or mqtts://host:8883.
+      Full broker URI, e.g. mqtt://host:1883
 
 config APP_MQTT_USER_ID
     string "MQTT user ID (topic prefix)"
