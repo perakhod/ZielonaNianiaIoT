@@ -18,11 +18,8 @@
 #define MQTT_TOPIC_CONFIG_BASE       MQTT_TOPIC_BASE "/config"
 #define MQTT_TOPIC_COMMAND_BASE      MQTT_TOPIC_BASE "/command"
 
-#define MQTT_TOPIC_ALERTS_BASE       MQTT_TOPIC_BASE "/alerts"
-
 #define MQTT_TOPIC_CONFIG_ALL        MQTT_TOPIC_CONFIG_BASE "/#"
 #define MQTT_TOPIC_COMMAND_ALL       MQTT_TOPIC_COMMAND_BASE "/#"
-#define MQTT_TOPIC_ALERTS_ALL        MQTT_TOPIC_ALERTS_BASE "/#"
 
 void mqtt_app_start(void);
 
