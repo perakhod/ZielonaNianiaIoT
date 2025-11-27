@@ -1,6 +1,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/time.h>
+#include <inttypes.h>
 #include "esp_log.h"
 #include "mqtt_client.h"
 #include "app_mqtt.h"
@@ -64,13 +66,19 @@ static void mqtt_event_handler(void *handler_args,
     mqtt_event_handler_cb(event_data);
 }
 
+static int64_t get_timestamp_s(void) {
+    struct timeval now;
+    if (gettimeofday(&now, NULL) != 0) {
+        return 0;
+    }
+    return (int64_t)now.tv_sec;
+}
+
 void mqtt_app_start(void) {
     esp_mqtt_client_config_t mqtt_cfg = {
         .broker = {
             .address.uri = MQTT_BROKER_URI,
         },
-        // .username = "user",
-        // .password = "pass",
     };
 
     client = esp_mqtt_client_init(&mqtt_cfg);
@@ -88,10 +96,12 @@ void mqtt_publish_telemetry(int soil_moisture, int water_level,
     char payload[128];
     int len;
     int msg_id;
+    int64_t ts_s;
 
+    ts_s = get_timestamp_s();
     len = snprintf(payload, sizeof(payload),
-                   "{ \"value\": %d }",
-                   soil_moisture);
+                   "{ \"value\": %d, \"ts\": %" PRId64 " }",
+                   soil_moisture, ts_s);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build soil_moisture JSON");
@@ -106,9 +116,10 @@ void mqtt_publish_telemetry(int soil_moisture, int water_level,
                  msg_id, payload);
     }
 
+    ts_s = get_timestamp_s();
     len = snprintf(payload, sizeof(payload),
-                   "{ \"value\": %d }",
-                   water_level);
+                   "{ \"value\": %d, \"ts\": %" PRId64 " }",
+                   water_level, ts_s);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build water_level JSON");
@@ -123,9 +134,10 @@ void mqtt_publish_telemetry(int soil_moisture, int water_level,
                  msg_id, payload);
     }
 
+    ts_s = get_timestamp_s();
     len = snprintf(payload, sizeof(payload),
-                   "{ \"pump_state\": \"%s\", \"battery\": %.2f }",
-                   pump_state, battery);
+                   "{ \"pump_state\": \"%s\", \"battery\": %.2f, \"ts\": %" PRId64 " }",
+                   pump_state, battery, ts_s);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build status JSON");

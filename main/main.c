@@ -100,6 +100,7 @@ void setup(void) {
             .password = CONFIG_APP_WIFI_PASSWORD,
         },
     };
+    ESP_LOGI("WIFI", "SSID=%s", (char *)wifi_config.sta.ssid);
 	
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));

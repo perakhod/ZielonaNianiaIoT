@@ -3,7 +3,6 @@
 #include "sdkconfig.h"
 #include "mqtt_client.h"
 
-// Parametry konfigurowalne z Kconfig
 #define USER_ID        CONFIG_APP_MQTT_USER_ID
 #define DEVICE_ID      CONFIG_APP_MQTT_DEVICE_ID
 

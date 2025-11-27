@@ -7,7 +7,7 @@ from typing import Any, Dict
 import paho.mqtt.client as mqtt
 
 # Parametry połączenia z brokerem -> do ustawienia
-BROKER_HOST = "192.168.71.171"
+BROKER_HOST = "10.142.217.171"
 BROKER_PORT = 1883
 MQTT_USER = None 
 MQTT_PASS = None
