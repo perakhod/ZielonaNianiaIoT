@@ -433,11 +433,14 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
-# Example Configuration
+# Device Configuration
 #
-CONFIG_ESP_WIFI_SSID="Koootspot"
-CONFIG_ESP_WIFI_PASSWORD="Kooot35!"
-# end of Example Configuration
+CONFIG_APP_WIFI_SSID="Katrin's phone"
+CONFIG_APP_WIFI_PASSWORD="iamcommunist"
+CONFIG_APP_MQTT_BROKER_URI="mqtt://10.49.161.171:1883"
+CONFIG_APP_MQTT_USER_ID="user01"
+CONFIG_APP_MQTT_DEVICE_ID="device01"
+# end of Device Configuration
 
 #
 # Compiler options

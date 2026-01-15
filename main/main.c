@@ -21,15 +21,14 @@
 #include <sys/time.h>
 #include <errno.h>
 
-static const char *TAG = "http_request";
+#include "sdkconfig.h"
+#include "app_mqtt.h"
+
+static const char *TAG = "APP";
 
 #ifndef LED_GPIO
 #define LED_GPIO 2
 #endif
-
-#define HTTP_HOST "example.com"
-#define HTTP_PORT "80"
-#define HTTP_PATH "/"
 
 static volatile bool wifi_connected = false;
 
@@ -55,90 +54,6 @@ static void led_blink_task(void *arg)
     }
 }
 
-static void http_get_request(void)
-{
-	printf("\nHTTP GET start\n");
-    // Request HTTP
-    char request[256];
-    snprintf(request, sizeof(request),
-             "GET %s HTTP/1.1\r\n"
-             "Host: %s\r\n"
-             "User-Agent: esp32-sockets/1.0\r\n"
-             "Connection: close\r\n"
-             "\r\n",
-             HTTP_PATH, HTTP_HOST);
-            
-    // DNS
-    struct addrinfo hints = {0}, *res = NULL, *addr = NULL;
-    hints.ai_family = AF_UNSPEC;    // IPv4 lub IPv6
-    hints.ai_socktype = SOCK_STREAM;  // TCP
-
-    int err = getaddrinfo(HTTP_HOST, HTTP_PORT, &hints, &res);
-    if (err != 0 || !res) {
-        ESP_LOGE(TAG, "DNS failed for %s:%s (err=%d)", HTTP_HOST, HTTP_PORT, err);
-        return;
-    }
-
-    // Tworzenie socketa 
-    int sock = -1;
-    for (addr = res; addr != NULL; addr = addr->ai_next) {
-        sock = socket(addr->ai_family, addr->ai_socktype, addr->ai_protocol);
-        if (sock < 0) {
-			continue;
-			}
-        if (connect(sock, addr->ai_addr, addr->ai_addrlen) == 0) {
-			break;
-			}
-        close(sock);
-        sock = -1;
-    }
-    freeaddrinfo(res);
-
-    if (sock < 0) {
-        printf("Failed to connect to server.\n");
-        return;
-    }
-
-    // Timeouty
-    struct timeval tv = {.tv_sec = 5, .tv_usec = 0};
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
-    // Wysyłanie żądania
-    ssize_t sent = send(sock, request, strlen(request), 0);
-    if (sent < 0) {
-        ESP_LOGE(TAG, "send failed: errno=%d", errno);
-        close(sock);
-        return;
-    }
-    // Wypisywanie htmla
-    char buf[1024];
-    for (;;) {
-        ssize_t r = recv(sock, buf, sizeof(buf)-1, 0);
-        if (r == 0) {
-			ESP_LOGI(TAG, "Server closed connection");
-			break;
-			}
-        if (r < 0) {
-            ESP_LOGE(TAG, "recv error: errno=%d", errno);
-            break;
-        }
-        buf[r] = '\0';
-        printf("%s", buf);
-    }
-    printf("\n");
-
-    // Zamykanie socketa
-    close(sock);
-    printf("Connection closed\n\n");
-}
-
-static void http_get_task(void *arg)
-{
-    http_get_request();
-    vTaskDelete(NULL);
-}
-
 static void wifi_event_handler(void *event_handler_arg, esp_event_base_t event_base, int32_t event_id,void *event_data) {
 	
 	if(event_id == WIFI_EVENT_STA_START) {
@@ -161,8 +76,8 @@ static void wifi_event_handler(void *event_handler_arg, esp_event_base_t event_b
 		wifi_connected = true;
 		xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
 		
-		xTaskCreate(http_get_task, "http_get_task", 4096, NULL, 5, NULL);
-	}
+        mqtt_app_start();
+    }
 }
 
 void setup(void) {
@@ -179,12 +94,13 @@ void setup(void) {
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
 	ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
-	wifi_config_t wifi_config = {
+    wifi_config_t wifi_config = {
         .sta = {
-            .ssid = "Koootspot",
-            .password = "Kooot35!",
+            .ssid = CONFIG_APP_WIFI_SSID,
+            .password = CONFIG_APP_WIFI_PASSWORD,
         },
     };
+    ESP_LOGI("WIFI", "SSID=%s", (char *)wifi_config.sta.ssid);
 	
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
@@ -220,6 +136,15 @@ void app_main(void)
 	ESP_LOGI(TAG, "Try to connect server\n");
 
     while (true) {
-		vTaskDelay(pdMS_TO_TICKS(10000));
+        if (wifi_connected) {
+            int soil_moisture = 42;
+            int water_level   = 80;
+            const char *pump_state = "off";
+            float battery     = 3.95f;
+
+            mqtt_publish_telemetry(soil_moisture, water_level, pump_state, battery);
+        }
+        int interval_s = mqtt_get_telemetry_interval_s();
+		vTaskDelay(pdMS_TO_TICKS(interval_s * 1000));
     }
 }
