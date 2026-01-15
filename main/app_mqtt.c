@@ -618,15 +618,15 @@ static void handle_command_message(const char *data, int len) {
         ESP_LOGI(TAG, "Buzzer command: mode=%s duration_ms=%d", mode, duration_ms);
         mqtt_publish_telemetry_buzzer_state(strcmp(mode, "off") == 0 ? "off" : "on");
         mqtt_publish_ack(request_id, "ok", "");
-        if (buzzer_cb) {
-            buzzer_cb(mode, duration_ms); 
+        if (s_buzzer_cb) {
+            s_buzzer_cb(mode, duration_ms);
         }
     } else if (strcmp(command, "camera_snapshot") == 0) {
         ESP_LOGI(TAG, "Camera snapshot requested");
         mqtt_publish_telemetry_camera_state("capturing");
         mqtt_publish_ack(request_id, "ok", "");
-        if (camera_cb) {
-            camera_cb();
+        if (s_camera_cb) {
+            s_camera_cb();
         }
     } else if (strcmp(command, "telemetry_refresh") == 0) {
         mqtt_publish_status();
@@ -839,4 +839,3 @@ void mqtt_set_pump_state(const char *state) {
 const char *mqtt_get_pump_state(void) {
     return current_pump_state;
 }
-
