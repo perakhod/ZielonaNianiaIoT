@@ -2,19 +2,19 @@ menu "Device Configuration"
 
 config APP_WIFI_SSID
     string "WiFi SSID"
-    default "Katrin S21 FE"
+    default "Katrin's phone"
     help
       SSID (network name) for the example to connect to.
 
 config APP_WIFI_PASSWORD
     string "WiFi Password"
-    default "ahqp8238"
+    default "iamcommunist"
     help
       WiFi password (WPA or WPA2) for the example to use.
 
 config APP_MQTT_BROKER_URI
     string "MQTT broker URI"
-    default "mqtt://10.142.217.171:1883"
+    default "mqtt://10.49.161.171:1883"
     help
       Full broker URI, e.g. mqtt://host:1883
 

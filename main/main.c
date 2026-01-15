@@ -144,6 +144,7 @@ void app_main(void)
 
             mqtt_publish_telemetry(soil_moisture, water_level, pump_state, battery);
         }
-		vTaskDelay(pdMS_TO_TICKS(10000));
+        int interval_s = mqtt_get_telemetry_interval_s();
+		vTaskDelay(pdMS_TO_TICKS(interval_s * 1000));
     }
 }
