@@ -1,6 +1,18 @@
 {
-    "idf.pythonInstallPath": "/usr/bin/python3",
-    "idf.monitorPort": "/dev/ttyUSB0",
-    "idf.port": "/dev/ttyUSB0",
-    "idf.flashType": "UART"
+  "idf.pythonInstallPath": "/usr/bin/python3",
+  "idf.monitorPort": "/dev/ttyACM0",
+  "idf.port": "/dev/ttyACM0",
+  "idf.flashType": "UART",
+  "idf.openOcdConfigs": [
+    "board/esp32s3-builtin.cfg"
+  ],
+  "idf.customExtraVars": {
+    "IDF_TARGET": "esp32s3"
+  },
+  "clangd.path": "/home/katrin/.espressif/tools/esp-clang/esp-19.1.2_20250312/esp-clang/bin/clangd",
+  "clangd.arguments": [
+    "--background-index",
+    "--query-driver=**",
+    "--compile-commands-dir=/home/katrin/IoT/build"
+  ]
 }

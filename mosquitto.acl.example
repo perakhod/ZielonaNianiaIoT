@@ -1,0 +1,9 @@
+# Example ACL file for Mosquitto.
+# Use a hashed user_id (SHA-256 hex) as the broker username.
+
+user <user_hash_hex>
+topic readwrite devices/<device_token_1>/#
+topic readwrite devices/<device_token_2>/#
+
+user <another_user_hash_hex>
+topic readwrite devices/<device_token_3>/#

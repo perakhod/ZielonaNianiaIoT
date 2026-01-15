@@ -11,15 +11,17 @@ import paho.mqtt.client as mqtt
 # parametry połączenia z brokerem do ustawienia
 BROKER_HOST = "10.49.161.171"
 BROKER_PORT = 1883
-MQTT_USER = None 
-MQTT_PASS = None
+MQTT_USER = "b4ad95e3decba61fb2f13bdd7f360fff7ce009e833eece72ba4587c59812cee6"
+MQTT_PASS = "iot2026"
+DEVICE_TOKEN = "cdcf7c4a217ddcbf25f962343196d5cb"
+
+MQTT_TOPIC_BASE = f"devices/{DEVICE_TOKEN}"
 
 TOPICS = [
-    ("users/+/devices/+/telemetry/#", 1),
-    ("users/+/devices/+/command", 1),
-    ("users/+/devices/+/status/#", 1),
-    ("users/+/devices/+/config", 1),
-    ("users/+/devices/+/ack", 1),
+    (f"{MQTT_TOPIC_BASE}/telemetry/#", 1),
+    (f"{MQTT_TOPIC_BASE}/command", 1),
+    (f"{MQTT_TOPIC_BASE}/config", 1),
+    (f"{MQTT_TOPIC_BASE}/ack", 1),
 ]
 
 PENDING = {}
@@ -146,12 +148,12 @@ def install_signal_handlers(client: mqtt.Client):
     signal.signal(signal.SIGINT, handler)
     signal.signal(signal.SIGTERM, handler)
 
-def send_command(client: mqtt.Client, device_user: str, device_id: str,
-                 payload: Dict[str, Any], timeout: float = 5.0, retries: int = 1):
+def send_command(client: mqtt.Client, payload: Dict[str, Any],
+                 timeout: float = 5.0, retries: int = 1):
     request_id = str(uuid.uuid4())
     payload = dict(payload)
     payload["request_id"] = request_id
-    topic = f"users/{device_user}/devices/{device_id}/command"
+    topic = f"{MQTT_TOPIC_BASE}/command"
     data = json.dumps(payload)
 
     event = threading.Event()
@@ -179,12 +181,12 @@ def send_command(client: mqtt.Client, device_user: str, device_id: str,
         print(f"Ack received: status={status}, detail={detail}")
     return response
 
-def send_config(client: mqtt.Client, device_user: str, device_id: str,
-                payload: Dict[str, Any], timeout: float = 5.0, retries: int = 1):
+def send_config(client: mqtt.Client, payload: Dict[str, Any],
+                timeout: float = 5.0, retries: int = 1):
     request_id = str(uuid.uuid4())
     payload = dict(payload)
     payload["request_id"] = request_id
-    topic = f"users/{device_user}/devices/{device_id}/config"
+    topic = f"{MQTT_TOPIC_BASE}/config"
     data = json.dumps(payload)
 
     event = threading.Event()
@@ -213,13 +215,6 @@ def send_config(client: mqtt.Client, device_user: str, device_id: str,
     return response
 
 def run_cli(client: mqtt.Client):
-    device_user = input("Device user: ").strip()
-    while not device_user:
-        device_user = input("Device user: ").strip()
-    device_id = input("Device id: ").strip()
-    while not device_id:
-        device_id = input("Device id: ").strip()
-
     print("Commands: pump on | pump off | refresh | buzzer beep <ms> | buzzer off | "
           "camera snapshot | config interval <s> | config thresholds <soil> <water> | "
           "config offsets <temp> <humidity> | config light <value> | "
@@ -241,11 +236,9 @@ def run_cli(client: mqtt.Client):
         tokens_lower = [token.lower() for token in tokens]
         if cmd in ("pump on", "pump off"):
             state = "on" if cmd.endswith("on") else "off"
-            send_command(client, device_user, device_id,
-                         {"command": "pump", "state": state})
+            send_command(client, {"command": "pump", "state": state})
         elif tokens_lower[:2] == ["buzzer", "off"] and len(tokens_lower) == 2:
-            send_command(client, device_user, device_id,
-                         {"command": "buzzer", "mode": "off"})
+            send_command(client, {"command": "buzzer", "mode": "off"})
         elif tokens_lower[:2] == ["buzzer", "beep"]:
             if len(tokens_lower) != 3:
                 print("Usage: buzzer beep <ms>")
@@ -253,60 +246,52 @@ def run_cli(client: mqtt.Client):
             duration_ms = parse_int_arg(tokens[2], "duration_ms", min_value=1)
             if duration_ms is None:
                 continue
-            send_command(client, device_user, device_id,
+            send_command(client,
                          {"command": "buzzer", "mode": "beep", "duration_ms": duration_ms})
         elif tokens_lower[:2] == ["camera", "snapshot"] and len(tokens_lower) == 2:
-            send_command(client, device_user, device_id,
-                         {"command": "camera_snapshot"})
+            send_command(client, {"command": "camera_snapshot"})
         elif cmd in ("refresh", "telemetry_refresh"):
-            send_command(client, device_user, device_id,
-                         {"command": "telemetry_refresh"})
+            send_command(client, {"command": "telemetry_refresh"})
         elif tokens_lower and tokens_lower[0] == "config":
             subcmd = tokens_lower[1] if len(tokens_lower) > 1 else ""
             if subcmd == "interval" and len(tokens_lower) == 3:
                 seconds = parse_int_arg(tokens[2], "telemetry_interval_s", min_value=1)
                 if seconds is None:
                     continue
-                send_config(client, device_user, device_id,
-                            {"telemetry_interval_s": seconds})
+                send_config(client, {"telemetry_interval_s": seconds})
                 continue
             if subcmd == "thresholds" and len(tokens_lower) == 4:
                 soil = parse_int_arg(tokens[2], "soil_threshold", min_value=0, max_value=100)
                 water = parse_int_arg(tokens[3], "water_min", min_value=0, max_value=100)
                 if soil is None or water is None:
                     continue
-                send_config(client, device_user, device_id,
-                            {"soil_threshold": soil, "water_min": water})
+                send_config(client, {"soil_threshold": soil, "water_min": water})
                 continue
             if subcmd == "offsets" and len(tokens_lower) == 4:
                 temp = parse_int_arg(tokens[2], "temp_offset", min_value=-50, max_value=50)
                 humidity = parse_int_arg(tokens[3], "humidity_offset", min_value=-50, max_value=50)
                 if temp is None or humidity is None:
                     continue
-                send_config(client, device_user, device_id,
-                            {"temp_offset": temp, "humidity_offset": humidity})
+                send_config(client, {"temp_offset": temp, "humidity_offset": humidity})
                 continue
             if subcmd == "light" and len(tokens_lower) == 3:
                 light = parse_int_arg(tokens[2], "light_threshold", min_value=0, max_value=200000)
                 if light is None:
                     continue
-                send_config(client, device_user, device_id,
-                            {"light_threshold": light})
+                send_config(client, {"light_threshold": light})
                 continue
             if subcmd == "pump_max" and len(tokens_lower) == 3:
                 pump_max = parse_int_arg(tokens[2], "pump_max_seconds", min_value=1, max_value=86400)
                 if pump_max is None:
                     continue
-                send_config(client, device_user, device_id,
-                            {"pump_max_seconds": pump_max})
+                send_config(client, {"pump_max_seconds": pump_max})
                 continue
             if subcmd == "button_mode" and len(tokens_lower) == 3:
                 mode_value = tokens_lower[2]
                 if mode_value not in ("manual", "toggle_pump"):
                     print("Invalid button_mode: use manual or toggle_pump")
                     continue
-                send_config(client, device_user, device_id,
-                            {"button_mode": mode_value})
+                send_config(client, {"button_mode": mode_value})
                 continue
             if " " not in raw_cmd:
                 print("Usage: config {\"key\": \"value\"}")
@@ -323,7 +308,7 @@ def run_cli(client: mqtt.Client):
             if not isinstance(payload, dict):
                 print("Config payload must be a JSON object")
                 continue
-            send_config(client, device_user, device_id, payload)
+            send_config(client, payload)
         else:
             print("Unknown command")
 

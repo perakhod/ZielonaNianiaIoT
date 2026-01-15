@@ -13,3 +13,7 @@ Urządzenie będzie wyposażone w: kamerę, czujnik wilgotności gleby, czujnik 
 #### Aktualny postęp prac
 
 Aktualnie zaimplementowano połączenie płytki z wifi, pozwalające na pobranie pobieranie danych z przykładowego serwera http. Dodatkowo w przypadku rozłączenia się płytki z wifi sygnalizujemy to miganiem diody LED.
+
+#### MQTT (Mosquitto)
+
+Przykładowa konfiguracja ACL i hasła: `docs/mosquitto.md`.
