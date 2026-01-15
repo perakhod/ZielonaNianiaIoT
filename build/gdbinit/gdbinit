@@ -1,0 +1,2 @@
+source /home/katrin/IoT/build/gdbinit/symbols
+source /home/katrin/IoT/build/gdbinit/connect
