@@ -3,11 +3,14 @@
 #include "sdkconfig.h"
 #include "mqtt_client.h"
 
-#define USER_ID        CONFIG_APP_MQTT_USER_ID
-#define DEVICE_ID      CONFIG_APP_MQTT_DEVICE_ID
 #define MQTT_BROKER_URI CONFIG_APP_MQTT_BROKER_URI
+#ifdef CONFIG_APP_DEVICE_TOKEN
+#define MQTT_DEVICE_TOKEN CONFIG_APP_DEVICE_TOKEN
+#else
+#define MQTT_DEVICE_TOKEN "device_token_123"
+#endif
 
-#define MQTT_TOPIC_BASE "users/" USER_ID "/devices/" DEVICE_ID
+#define MQTT_TOPIC_BASE "devices/" MQTT_DEVICE_TOKEN
 
 #define MQTT_TOPIC_TELEMETRY_SOIL         MQTT_TOPIC_BASE "/telemetry/soil_moisture"
 #define MQTT_TOPIC_TELEMETRY_WATER        MQTT_TOPIC_BASE "/telemetry/water_level"
@@ -50,6 +53,8 @@ int mqtt_get_humidity_offset(void);
 int mqtt_get_light_threshold(void);
 int mqtt_get_pump_max_seconds(void);
 const char *mqtt_get_button_mode(void);
+const char *mqtt_get_device_id(void);
+const char *mqtt_get_user_hash(void);
 
 void mqtt_set_pump_state(const char *state);
 const char *mqtt_get_pump_state(void);

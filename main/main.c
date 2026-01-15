@@ -1,98 +1,212 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
-#include <unistd.h>
-#include <sys/socket.h>
 
-//#include "freertos/FreeRTOS.h"
-#include "freertos/event_groups.h"
+#include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_event.h"
-
-#include "esp_err.h"
-#include "esp_wifi.h"
-#include "nvs_flash.h"
-#include "esp_netif.h"
-#include "driver/gpio.h"
+#include "freertos/event_groups.h"
 
 #include "esp_log.h"
+#include "esp_err.h"
+#include "esp_event.h"
 
-#include <netdb.h>
-#include <sys/time.h>
-#include <errno.h>
+#include "nvs_flash.h"
+#include "esp_wifi.h"
+#include "esp_netif.h"
 
-#include "sdkconfig.h"
+#include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "esp_adc/adc_oneshot.h"
+
 #include "app_mqtt.h"
+
+// ====================== KONFIG ======================
 
 static const char *TAG = "APP";
 
-#ifndef LED_GPIO
-#define LED_GPIO 2
-#endif
+// LED status WiFi
+#define LED_GPIO            2
 
-static volatile bool wifi_connected = false;
+// Urządzenie
+#define PUMP_LED_GPIO       10
+#define BUTTON_GPIO          7
+#define WATER_LEVEL_GPIO     3
+#define SOIL_ADC_GPIO       14
+#define BUZZER_GPIO         21
+
+// ====================== WIFI ======================
 
 static EventGroupHandle_t s_wifi_event_group;
-
 #define WIFI_CONNECTED_BIT BIT0
+static volatile bool wifi_connected = false;
 
-static void led_blink_task(void *arg)
+// ====================== STANY ======================
+
+static volatile bool button_pressed = false;
+static bool pump_on = false;
+
+// ====================== ADC ======================
+
+static adc_oneshot_unit_handle_t adc_handle;
+static adc_channel_t soil_adc_channel;
+static adc_unit_t soil_adc_unit;
+
+// ====================== BUZZER ======================
+
+#define BUZZER_TIMER   LEDC_TIMER_0
+#define BUZZER_MODE    LEDC_LOW_SPEED_MODE
+#define BUZZER_CH      LEDC_CHANNEL_0
+#define BUZZER_DUTY    512
+
+// ====================== UTILS ======================
+
+static void pump_set(bool on)
 {
+    pump_on = on;
+    gpio_set_level(PUMP_LED_GPIO, on ? 1 : 0);
+}
+
+static void buzzer_init(void)
+{
+    ledc_timer_config_t timer = {
+        .speed_mode       = BUZZER_MODE,
+        .timer_num        = BUZZER_TIMER,
+        .duty_resolution  = LEDC_TIMER_10_BIT,
+        .freq_hz          = 2000,
+        .clk_cfg          = LEDC_AUTO_CLK,
+    };
+    ESP_ERROR_CHECK(ledc_timer_config(&timer));
+
+    ledc_channel_config_t ch = {
+        .gpio_num   = BUZZER_GPIO,
+        .speed_mode = BUZZER_MODE,
+        .channel    = BUZZER_CH,
+        .timer_sel  = BUZZER_TIMER,
+        .duty       = 0,
+        .hpoint     = 0,
+    };
+    ESP_ERROR_CHECK(ledc_channel_config(&ch));
+}
+
+static void beep(uint32_t freq, uint32_t ms)
+{
+    ledc_set_freq(BUZZER_MODE, BUZZER_TIMER, freq);
+    ledc_set_duty(BUZZER_MODE, BUZZER_CH, BUZZER_DUTY);
+    ledc_update_duty(BUZZER_MODE, BUZZER_CH);
+
+    vTaskDelay(pdMS_TO_TICKS(ms));
+
+    ledc_set_duty(BUZZER_MODE, BUZZER_CH, 0);
+    ledc_update_duty(BUZZER_MODE, BUZZER_CH);
+}
+
+// ====================== GPIO ======================
+
+static void IRAM_ATTR button_isr(void *arg)
+{
+    (void)arg;
+    button_pressed = true;
+}
+
+static void gpio_init_all(void)
+{
+    gpio_reset_pin(PUMP_LED_GPIO);
+    gpio_set_direction(PUMP_LED_GPIO, GPIO_MODE_OUTPUT);
+
+    gpio_reset_pin(WATER_LEVEL_GPIO);
+    gpio_set_direction(WATER_LEVEL_GPIO, GPIO_MODE_INPUT);
+
+    gpio_config_t btn = {
+        .pin_bit_mask = 1ULL << BUTTON_GPIO,
+        .mode         = GPIO_MODE_INPUT,
+        .pull_up_en   = GPIO_PULLUP_ENABLE,
+        .intr_type    = GPIO_INTR_NEGEDGE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&btn));
+    ESP_ERROR_CHECK(gpio_install_isr_service(0));
+    ESP_ERROR_CHECK(gpio_isr_handler_add(BUTTON_GPIO, button_isr, NULL));
+}
+
+static bool water_level_ok(void)
+{
+    return gpio_get_level(WATER_LEVEL_GPIO) == 1;
+}
+
+// ====================== ADC ======================
+
+static void adc_init_soil(void)
+{
+    ESP_ERROR_CHECK(adc_oneshot_io_to_channel(
+        SOIL_ADC_GPIO, &soil_adc_unit, &soil_adc_channel));
+
+    adc_oneshot_unit_init_cfg_t unit_cfg = {
+        .unit_id = soil_adc_unit,
+    };
+    ESP_ERROR_CHECK(adc_oneshot_new_unit(&unit_cfg, &adc_handle));
+
+    adc_oneshot_chan_cfg_t chan_cfg = {
+        .bitwidth = ADC_BITWIDTH_12,
+        .atten    = ADC_ATTEN_DB_11,
+    };
+    ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, soil_adc_channel, &chan_cfg));
+
+    ESP_LOGI(TAG, "ADC soil on GPIO%d ready", SOIL_ADC_GPIO);
+}
+
+static int soil_read_raw(void)
+{
+    int raw = 0;
+    ESP_ERROR_CHECK(adc_oneshot_read(adc_handle, soil_adc_channel, &raw));
+    return raw;
+}
+
+// ====================== WIFI ======================
+
+static void led_task(void *arg)
+{
+    (void)arg;
     gpio_reset_pin(LED_GPIO);
     gpio_set_direction(LED_GPIO, GPIO_MODE_OUTPUT);
 
     while (1) {
-        if (!wifi_connected) {
-            gpio_set_level(LED_GPIO, 1);
-            vTaskDelay(pdMS_TO_TICKS(250));
-            gpio_set_level(LED_GPIO, 0);
-            vTaskDelay(pdMS_TO_TICKS(250));
-        } else {
-            gpio_set_level(LED_GPIO, 0);
-            vTaskDelay(pdMS_TO_TICKS(500));
-        }
+        gpio_set_level(LED_GPIO, !wifi_connected);
+        vTaskDelay(pdMS_TO_TICKS(300));
     }
 }
 
-static void wifi_event_handler(void *event_handler_arg, esp_event_base_t event_base, int32_t event_id,void *event_data) {
-	
-	if(event_id == WIFI_EVENT_STA_START) {
-  		printf("WIFI CONNECTING....\n");
-  		esp_wifi_connect();
-	} 
-	else if (event_id == WIFI_EVENT_STA_CONNECTED) {
-  		printf("WiFi CONNECTED\n");
+static void wifi_event_handler(void *arg, esp_event_base_t base,
+                               int32_t id, void *data)
+{
+    (void)arg;
+    (void)data;
+
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    }
+    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_connected = false;
+        esp_wifi_connect();
+    }
+    else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         wifi_connected = true;
-	} 
-	else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
-  		printf("WiFi NOT CONNECTED\n");
-  		wifi_connected = false; 
-		esp_wifi_connect();
-		
-	} else if (event_id == IP_EVENT_STA_GOT_IP) {
-  		printf("Wifi got IP...\n\n");
- 		ip_event_got_ip_t* event = (ip_event_got_ip_t*) event_data;
-        printf("My IP:" IPSTR "\n", IP2STR(&event->ip_info.ip));
-		wifi_connected = true;
-		xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
-		
+        xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
         mqtt_app_start();
     }
 }
 
-void setup(void) {
-	printf("WiFi setup start\n");
-	s_wifi_event_group = xEventGroupCreate();
+static void wifi_init(void)
+{
+    s_wifi_event_group = xEventGroupCreate();
 
-	ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();
 
-	ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event_handler, NULL));
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-	ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
     wifi_config_t wifi_config = {
         .sta = {
@@ -100,51 +214,53 @@ void setup(void) {
             .password = CONFIG_APP_WIFI_PASSWORD,
         },
     };
-    ESP_LOGI("WIFI", "SSID=%s", (char *)wifi_config.sta.ssid);
-	
-	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
 }
 
+// ====================== MAIN ======================
+
 void app_main(void)
 {
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-      nvs_flash_erase();
-      nvs_flash_init();
-    }
-	ESP_ERROR_CHECK(ret);
-	
-	xTaskCreate(led_blink_task, "led_blink_task", 2048, NULL, 5, NULL);
+    ESP_ERROR_CHECK(nvs_flash_init());
 
-	setup();
-	
-    EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group,
-            WIFI_CONNECTED_BIT,
-            pdFALSE,
-            pdFALSE,
-            portMAX_DELAY);
+    xTaskCreate(led_task, "led_task", 2048, NULL, 5, NULL);
 
-    if (bits & WIFI_CONNECTED_BIT) {
-		ESP_LOGI(TAG, "WiFi connection ready to use");
-    } else {
-        ESP_LOGE(TAG, "UNEXPECTED EVENT");
-		return;
-    }
+    gpio_init_all();
+    buzzer_init();
+    adc_init_soil();
+    wifi_init();
 
-	ESP_LOGI(TAG, "Try to connect server\n");
+    xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT,
+                        pdFALSE, pdFALSE, portMAX_DELAY);
 
-    while (true) {
-        if (wifi_connected) {
-            int soil_moisture = 42;
-            int water_level   = 80;
-            const char *pump_state = "off";
-            float battery     = 3.95f;
+    beep(2000, 100);
 
-            mqtt_publish_telemetry(soil_moisture, water_level, pump_state, battery);
+    while (1) {
+        int soil = soil_read_raw();
+        bool water_ok = water_level_ok();
+
+        if (button_pressed) {
+            button_pressed = false;
+            if (water_ok) {
+                pump_set(true);
+                beep(2500, 80);
+                vTaskDelay(pdMS_TO_TICKS(1500));
+                pump_set(false);
+            } else {
+                beep(1200, 300);
+            }
         }
-        int interval_s = mqtt_get_telemetry_interval_s();
-		vTaskDelay(pdMS_TO_TICKS(interval_s * 1000));
+
+        mqtt_publish_telemetry(soil, water_ok ? 100 : 0,
+                               pump_on ? "on" : "off", 3.9f);
+
+        ESP_LOGI(TAG, "soil=%d water=%d pump=%d",
+                 soil, water_ok, pump_on);
+
+        vTaskDelay(pdMS_TO_TICKS(
+            mqtt_get_telemetry_interval_s() * 1000));
     }
 }

@@ -1,0 +1,4 @@
+# Minimal Mosquitto config example with ACLs and password file.
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+acl_file /etc/mosquitto/acl

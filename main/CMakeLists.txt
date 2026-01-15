@@ -5,6 +5,6 @@ idf_component_register(
     SRCS main.c app_mqtt.c        # list the source files of this component
     INCLUDE_DIRS "."        # optional, add here public include directories
     PRIV_INCLUDE_DIRS   # optional, add here private include directories
-    REQUIRES esp_wifi nvs_flash esp_netif esp_event driver mqtt json # optional, list the public requirements (component names)
+    REQUIRES esp_wifi nvs_flash esp_netif esp_event driver mqtt json mbedtls esp_adc esp_driver_i2c # optional, list the public requirements (component names)
     PRIV_REQUIRES       # optional, list the private requirements
 )

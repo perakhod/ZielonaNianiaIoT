@@ -11,6 +11,9 @@
 #include "cJSON.h"
 #include "driver/gpio.h"
 #include "nvs.h"
+#include "esp_mac.h"
+#include "esp_system.h"
+#include "mbedtls/sha256.h"
 
 static const char *TAG = "MQTT";
 static esp_mqtt_client_handle_t client = NULL;
@@ -22,6 +25,9 @@ static mqtt_camera_cb_t s_camera_cb = NULL;
 
 void mqtt_register_buzzer_cb(mqtt_buzzer_cb_t cb) { s_buzzer_cb = cb; }
 void mqtt_register_camera_cb(mqtt_camera_cb_t cb) { s_camera_cb = cb; }
+
+static char s_device_id[18] = {0};
+static char s_user_hash[65] = {0};
 
 // zmienić wartość 4 na odpowiedni pin dla pompy
 #ifndef PUMP_GPIO
@@ -101,6 +107,34 @@ static void pump_set_state(const char *state) {
 
 static const char *button_mode_to_string(int mode) {
     return mode == BUTTON_MODE_TOGGLE_PUMP ? "toggle_pump" : "manual";
+}
+
+static void init_identifiers(void) {
+    uint8_t mac[6] = {0};
+    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
+        snprintf(s_device_id, sizeof(s_device_id),
+                 "%02X:%02X:%02X:%02X:%02X:%02X",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    } else {
+        strncpy(s_device_id, "00:00:00:00:00:00", sizeof(s_device_id) - 1);
+        s_device_id[sizeof(s_device_id) - 1] = '\0';
+    }
+
+    const char *user_id = CONFIG_APP_MQTT_USER_ID;
+    unsigned char hash[32];
+    if (user_id && user_id[0] != '\0' &&
+        mbedtls_sha256((const unsigned char *)user_id, strlen(user_id), hash, 0) == 0) {
+        for (size_t i = 0; i < sizeof(hash); ++i) {
+            snprintf(&s_user_hash[i * 2], 3, "%02x", hash[i]);
+        }
+    } else {
+        s_user_hash[0] = '\0';
+    }
+
+    ESP_LOGI(TAG, "Device ID (MAC): %s", s_device_id);
+    if (s_user_hash[0] != '\0') {
+        ESP_LOGI(TAG, "User hash: %s", s_user_hash);
+    }
 }
 
 static void load_config_from_nvs(void) {
@@ -695,11 +729,19 @@ static int64_t get_timestamp_s(void) {
 }
 
 void mqtt_app_start(void) {
+    init_identifiers();
     esp_mqtt_client_config_t mqtt_cfg = {
         .broker = {
             .address.uri = MQTT_BROKER_URI,
         },
     };
+
+    if (s_user_hash[0] != '\0') {
+        mqtt_cfg.credentials.username = s_user_hash;
+    }
+    if (CONFIG_APP_MQTT_PASSWORD[0] != '\0') {
+        mqtt_cfg.credentials.authentication.password = CONFIG_APP_MQTT_PASSWORD;
+    }
 
     load_config_from_nvs();
     pump_gpio_init();
@@ -823,6 +865,14 @@ int mqtt_get_pump_max_seconds(void) {
 
 const char *mqtt_get_button_mode(void) {
     return button_mode_to_string(app_config.button_mode);
+}
+
+const char *mqtt_get_device_id(void) {
+    return s_device_id;
+}
+
+const char *mqtt_get_user_hash(void) {
+    return s_user_hash;
 }
 
 void mqtt_set_pump_state(const char *state) {

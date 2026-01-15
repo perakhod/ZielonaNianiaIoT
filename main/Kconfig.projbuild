@@ -18,16 +18,22 @@ config APP_MQTT_BROKER_URI
     help
       Full broker URI, e.g. mqtt://host:1883
 
+config APP_DEVICE_TOKEN
+    string "Device token (topic prefix)"
+    default "device_token_123"
+    help
+      Random, non-guessable token used in topics: devices/<token>/...
+
 config APP_MQTT_USER_ID
-    string "MQTT user ID (topic prefix)"
+    string "MQTT user ID (hashed)"
     default "user01"
     help
-      Used to build topic prefix users/<user>/devices/<device>/...
+      Used only to compute a SHA-256 hash for user/device mapping, not sent in topics.
 
-config APP_MQTT_DEVICE_ID
-    string "MQTT device ID (topic prefix)"
-    default "device01"
+config APP_MQTT_PASSWORD
+    string "MQTT password"
+    default ""
     help
-      Used to build topic prefix users/<user>/devices/<device>/...
+      MQTT password for broker authentication (leave empty for none).
 
 endmenu
