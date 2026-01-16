@@ -1,7 +1,7 @@
 {
   "idf.pythonInstallPath": "/usr/bin/python3",
-  "idf.monitorPort": "/dev/ttyACM1",
-  "idf.port": "/dev/ttyACM1",
+  "idf.monitorPort": "/dev/ttyACM0",
+  "idf.port": "/dev/ttyACM0",
   "idf.flashType": "UART",
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"

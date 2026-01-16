@@ -1,7 +1,7 @@
 {
     "version":            "1.2",
     "project_name":       "app-template",
-    "project_version":    "de560c5-dirty",
+    "project_version":    "4338e9c-dirty",
     "project_path":       "/home/katrin/IoT",
     "idf_path":           "/home/katrin/esp/v5.5.1/esp-idf",
     "build_dir":          "/home/katrin/IoT/build",
@@ -1255,7 +1255,7 @@
             "managed_reqs": [],
             "managed_priv_reqs": [],
             "file": "/home/katrin/IoT/build/esp-idf/main/libmain.a",
-            "sources": [ "/home/katrin/IoT/main/main.c", "/home/katrin/IoT/main/app_mqtt.c", "/home/katrin/IoT/main/app_camera.c", "/home/katrin/IoT/main/app_sht3x.c" ],
+            "sources": [ "/home/katrin/IoT/main/main.c", "/home/katrin/IoT/main/app_mqtt.c", "/home/katrin/IoT/main/app_camera.c", "/home/katrin/IoT/main/app_sht3x.c", "/home/katrin/IoT/main/bh1750.c" ],
             "include_dirs": [ "." ]
         },
         "mbedtls": {

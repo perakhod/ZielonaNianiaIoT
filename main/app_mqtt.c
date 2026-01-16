@@ -18,7 +18,6 @@
 static const char *TAG = "MQTT";
 static esp_mqtt_client_handle_t client = NULL;
 static char current_pump_state[8] = "off";
-static float current_battery = 0.0f;
 
 static mqtt_buzzer_cb_t s_buzzer_cb = NULL;
 static mqtt_camera_cb_t s_camera_cb = NULL;
@@ -31,7 +30,7 @@ static char s_user_hash[65] = {0};
 
 // zmienić wartość 4 na odpowiedni pin dla pompy
 #ifndef PUMP_GPIO
-#define PUMP_GPIO 10
+#define PUMP_GPIO 19
 #endif
 // zależy od podłączenia pompy: 1 jeśli aktywna wysoka, 0 jeśli aktywna niska
 #ifndef PUMP_ACTIVE_HIGH
@@ -362,8 +361,8 @@ static void mqtt_publish_status(void) {
     int64_t ts_s = get_timestamp_s();
 
     len = snprintf(payload, sizeof(payload),
-                   "{ \"pump_state\": \"%s\", \"battery\": %.2f, \"ts\": %" PRId64 " }",
-                   current_pump_state, current_battery, ts_s);
+                   "{ \"pump_state\": \"%s\", \"ts\": %" PRId64 " }",
+                   current_pump_state, ts_s);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build status JSON");
@@ -763,7 +762,7 @@ void mqtt_app_start(void) {
 }
 
 void mqtt_publish_telemetry(int soil_moisture, int water_level,
-                            const char *pump_state, float battery) {
+                            const char *pump_state) {
     if (!client) {
         ESP_LOGW(TAG, "MQTT client not ready yet");
         return;
@@ -778,8 +777,6 @@ void mqtt_publish_telemetry(int soil_moisture, int water_level,
         strncpy(current_pump_state, pump_state, sizeof(current_pump_state) - 1);
         current_pump_state[sizeof(current_pump_state) - 1] = '\0';
     }
-    current_battery = battery;
-
     ts_s = get_timestamp_s();
     len = snprintf(payload, sizeof(payload),
                    "{ \"value\": %d, \"ts\": %" PRId64 " }",

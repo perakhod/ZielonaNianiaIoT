@@ -42,7 +42,7 @@ void mqtt_register_camera_cb(mqtt_camera_cb_t cb);
 
 void mqtt_app_start(void);
 
-void mqtt_publish_telemetry(int soil_moisture, int water_level, const char *pump_state, float battery);
+void mqtt_publish_telemetry(int soil_moisture, int water_level, const char *pump_state);
 void mqtt_publish_telemetry_temperature(float temperature);
 void mqtt_publish_telemetry_humidity_air(float humidity);
 void mqtt_publish_telemetry_light(int light);

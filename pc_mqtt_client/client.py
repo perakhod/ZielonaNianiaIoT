@@ -394,11 +394,9 @@ def send_config(client: mqtt.Client, payload: Dict[str, Any],
     return response
 
 def run_cli(client: mqtt.Client):
-    print("Commands: pump on | pump off | refresh | buzzer beep <ms> | buzzer off | "
+    print("Commands: pump on | pump off | refresh | buzzer beep <ms> | "
           "camera snapshot | config interval <s> | config thresholds <soil> <water> | "
-          "config offsets <temp> <humidity> | config light <value> | "
-          "config pump_max <seconds> | config button_mode <manual|toggle_pump> | "
-          "config <json> | mode monitor | show | quit")
+          "mode monitor | show | quit")
     while True:
         raw_cmd = input("> ").strip()
         if not raw_cmd:
