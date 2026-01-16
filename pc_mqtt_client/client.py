@@ -1,5 +1,9 @@
+import base64
+import binascii
 import json
+import os
 import signal
+import struct
 import sys
 import threading
 import time
@@ -19,6 +23,7 @@ MQTT_TOPIC_BASE = f"devices/{DEVICE_TOKEN}"
 
 TOPICS = [
     (f"{MQTT_TOPIC_BASE}/telemetry/#", 1),
+    (f"{MQTT_TOPIC_BASE}/telemetry/camera/chunk", 1),
     (f"{MQTT_TOPIC_BASE}/command", 1),
     (f"{MQTT_TOPIC_BASE}/config", 1),
     (f"{MQTT_TOPIC_BASE}/ack", 1),
@@ -26,6 +31,14 @@ TOPICS = [
 
 PENDING = {}
 PENDING_LOCK = threading.Lock()
+
+CAPTURES_DIR = "captures"
+CAM_SESSIONS: Dict[str, Dict[str, Any]] = {}
+CAM_SESSIONS_LOCK = threading.Lock()
+RAW_FORMATS = {"gray", "grayscale", "rgb565"}
+RAW_FORMAT_ALIASES = {
+    "grayscale": "gray",
+}
 
 FILTERS = {
     "telemetry": True,
@@ -62,6 +75,128 @@ def format_filters() -> str:
 
 def show_filters():
     print(format_filters())
+
+def ensure_captures_dir():
+    os.makedirs(CAPTURES_DIR, exist_ok=True)
+
+def normalize_format(fmt: str | None) -> str:
+    if not fmt:
+        return "jpeg"
+    return RAW_FORMAT_ALIASES.get(fmt, fmt)
+
+def bmp_from_gray(data: bytes, width: int, height: int) -> bytes:
+    row_size = ((width + 3) // 4) * 4
+    image_size = row_size * height
+    palette_size = 256 * 4
+    header_size = 14 + 40 + palette_size
+    file_size = header_size + image_size
+
+    header = bytearray()
+    header += b"BM"
+    header += struct.pack("<IHHI", file_size, 0, 0, header_size)
+    header += struct.pack("<IIIHHIIIIII",
+                          40, width, height, 1, 8, 0, image_size,
+                          0, 0, 256, 0)
+    for i in range(256):
+        header += struct.pack("<BBBB", i, i, i, 0)
+
+    body = bytearray()
+    pad = b"\x00" * (row_size - width)
+    for y in range(height - 1, -1, -1):
+        offset = y * width
+        body += data[offset:offset + width]
+        body += pad
+
+    return bytes(header + body)
+
+def bmp_from_rgb565(data: bytes, width: int, height: int) -> bytes:
+    row_size = ((width * 3 + 3) // 4) * 4
+    image_size = row_size * height
+    header_size = 14 + 40
+    file_size = header_size + image_size
+
+    header = bytearray()
+    header += b"BM"
+    header += struct.pack("<IHHI", file_size, 0, 0, header_size)
+    header += struct.pack("<IIIHHIIIIII",
+                          40, width, height, 1, 24, 0, image_size,
+                          0, 0, 0, 0)
+
+    body = bytearray()
+    pad = b"\x00" * (row_size - width * 3)
+    for y in range(height - 1, -1, -1):
+        row_start = y * width * 2
+        for x in range(width):
+            idx = row_start + x * 2
+            value = (data[idx] << 8) | data[idx + 1]
+            r = ((value >> 11) & 0x1F) << 3
+            g = ((value >> 5) & 0x3F) << 2
+            b = (value & 0x1F) << 3
+            body += bytes((b, g, r))
+        body += pad
+
+    return bytes(header + body)
+
+def try_finalize_capture(request_id: str):
+    with CAM_SESSIONS_LOCK:
+        entry = CAM_SESSIONS.get(request_id)
+        if not entry:
+            return
+        expected = entry.get("chunks")
+        if not isinstance(expected, int) or expected <= 0:
+            return
+        received = entry.get("received", {})
+        if len(received) < expected:
+            return
+
+        parts = []
+        for idx in range(expected):
+            chunk = received.get(idx)
+            if chunk is None:
+                return
+            try:
+                parts.append(base64.b64decode(chunk))
+            except (ValueError, binascii.Error):
+                print(f"[CAM] Invalid base64 chunk {idx} for {request_id}")
+                CAM_SESSIONS.pop(request_id, None)
+                return
+
+        data = b"".join(parts)
+        fmt = normalize_format(entry.get("format", "jpeg"))
+        timestamp = entry.get("timestamp", int(time.time()))
+        width = entry.get("width")
+        height = entry.get("height")
+        bmp_data = None
+        if fmt in RAW_FORMATS and isinstance(width, int) and isinstance(height, int):
+            if fmt == "gray":
+                if len(data) == width * height:
+                    bmp_data = bmp_from_gray(data, width, height)
+                else:
+                    print(f"[CAM] size mismatch for gray: {len(data)} vs {width}x{height}")
+            elif fmt == "rgb565":
+                if len(data) == width * height * 2:
+                    bmp_data = bmp_from_rgb565(data, width, height)
+                else:
+                    print(f"[CAM] size mismatch for rgb565: {len(data)} vs {width}x{height}")
+
+        if bmp_data is not None:
+            data = bmp_data
+            ext = "bmp"
+        else:
+            ext = "jpg" if fmt == "jpeg" else (fmt or "bin")
+
+        ensure_captures_dir()
+        path = os.path.join(CAPTURES_DIR, f"{timestamp}_{request_id}.{ext}")
+        try:
+            with open(path, "wb") as handle:
+                handle.write(data)
+            print(f"[CAM] saved {path} ({len(data)} bytes)")
+            if fmt in RAW_FORMATS:
+                print(f"[CAM] raw format '{fmt}' -> saved as {ext}")
+        except OSError as exc:
+            print(f"[CAM] failed to save capture: {exc}")
+
+        CAM_SESSIONS.pop(request_id, None)
 
 def apply_mode_filters(mode: str):
     if mode == "monitor":
@@ -129,6 +264,50 @@ def on_message(client: mqtt.Client, userdata: Dict[str, Any], msg: mqtt.MQTTMess
             if entry:
                 entry["response"] = parsed
                 entry["event"].set()
+
+    if parsed is not None:
+        if topic.endswith("/telemetry/camera"):
+            request_id = parsed.get("id")
+            state = parsed.get("state")
+            if request_id:
+                with CAM_SESSIONS_LOCK:
+                    entry = CAM_SESSIONS.setdefault(request_id, {
+                        "chunks": None,
+                        "received": {},
+                        "format": "jpeg",
+                        "timestamp": int(time.time()),
+                        "done": False,
+                        "width": None,
+                        "height": None,
+                    })
+                    if state == "sending":
+                        entry["chunks"] = parsed.get("chunks")
+                        entry["format"] = parsed.get("format", "jpeg")
+                        entry["width"] = parsed.get("width")
+                        entry["height"] = parsed.get("height")
+                    elif state == "done":
+                        entry["done"] = True
+                    elif state == "error":
+                        CAM_SESSIONS.pop(request_id, None)
+            if request_id:
+                try_finalize_capture(request_id)
+        elif topic.endswith("/telemetry/camera/chunk"):
+            request_id = parsed.get("id")
+            index = parsed.get("index")
+            data = parsed.get("data")
+            if request_id and data is not None and isinstance(index, (int, float)) and int(index) == index:
+                with CAM_SESSIONS_LOCK:
+                    entry = CAM_SESSIONS.setdefault(request_id, {
+                        "chunks": None,
+                        "received": {},
+                        "format": "jpeg",
+                        "timestamp": int(time.time()),
+                        "done": False,
+                        "width": None,
+                        "height": None,
+                    })
+                    entry["received"][int(index)] = data
+                try_finalize_capture(request_id)
 
     category = classify_topic(topic)
     if FILTERS.get(category, False):
@@ -326,6 +505,14 @@ def run_monitor():
         print("Commands: mode control | show | quit")
 
 def main():
+    mode = ""
+    while mode not in ("monitor", "control", "m", "c"):
+        mode = input("Select mode (monitor/control): ").strip().lower()
+        if mode not in ("monitor", "control", "m", "c"):
+            print("Please type 'monitor' or 'control'.")
+    mode = "monitor" if mode in ("monitor", "m") else "control"
+    apply_mode_filters(mode)
+
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     if MQTT_USER and MQTT_PASS:
         client.username_pw_set(MQTT_USER, MQTT_PASS)
@@ -338,13 +525,6 @@ def main():
     client.loop_start()
 
     try:
-        mode = ""
-        while mode not in ("monitor", "control", "m", "c"):
-            mode = input("Select mode (monitor/control): ").strip().lower()
-            if mode not in ("monitor", "control", "m", "c"):
-                print("Please type 'monitor' or 'control'.")
-        mode = "monitor" if mode in ("monitor", "m") else "control"
-
         while mode:
             apply_mode_filters(mode)
             if mode == "monitor":

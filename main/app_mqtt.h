@@ -1,7 +1,11 @@
 #pragma once
 
+#include <stddef.h>
+
 #include "sdkconfig.h"
 #include "mqtt_client.h"
+
+#define APP_CAMERA_ONLY 0
 
 #define MQTT_BROKER_URI CONFIG_APP_MQTT_BROKER_URI
 #ifdef CONFIG_APP_DEVICE_TOKEN
@@ -21,6 +25,7 @@
 #define MQTT_TOPIC_TELEMETRY_BUZZER       MQTT_TOPIC_BASE "/telemetry/buzzer"
 #define MQTT_TOPIC_TELEMETRY_BUTTON       MQTT_TOPIC_BASE "/telemetry/button"
 #define MQTT_TOPIC_TELEMETRY_CAMERA       MQTT_TOPIC_BASE "/telemetry/camera"
+#define MQTT_TOPIC_TELEMETRY_CAMERA_CHUNK MQTT_TOPIC_BASE "/telemetry/camera/chunk"
 
 #define MQTT_TOPIC_CONFIG_BASE   MQTT_TOPIC_BASE "/config"
 #define MQTT_TOPIC_COMMAND_BASE  MQTT_TOPIC_BASE "/command"
@@ -30,7 +35,7 @@
 #define MQTT_TOPIC_ACK           MQTT_TOPIC_BASE "/ack"
 
 typedef void (*mqtt_buzzer_cb_t)(const char *mode, int duration_ms);
-typedef void (*mqtt_camera_cb_t)(void);
+typedef void (*mqtt_camera_cb_t)(const char *request_id);
 
 void mqtt_register_buzzer_cb(mqtt_buzzer_cb_t cb);
 void mqtt_register_camera_cb(mqtt_camera_cb_t cb);
@@ -43,7 +48,10 @@ void mqtt_publish_telemetry_humidity_air(float humidity);
 void mqtt_publish_telemetry_light(int light);
 void mqtt_publish_telemetry_buzzer_state(const char *state);
 void mqtt_publish_telemetry_button_event(const char *event);
-void mqtt_publish_telemetry_camera_state(const char *state);
+void mqtt_publish_telemetry_camera_state(const char *state, const char *request_id,
+                                         size_t size, int chunks, const char *format,
+                                         int width, int height);
+void mqtt_publish_camera_chunk(const char *request_id, int index, const char *data_base64);
 
 int mqtt_get_telemetry_interval_s(void);
 int mqtt_get_soil_threshold(void);

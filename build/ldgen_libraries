@@ -37,6 +37,7 @@
 /home/katrin/IoT/build/esp-idf/esp_app_format/libesp_app_format.a
 /home/katrin/IoT/build/esp-idf/esp_bootloader_format/libesp_bootloader_format.a
 /home/katrin/IoT/build/esp-idf/esp_mm/libesp_mm.a
+/home/katrin/IoT/build/esp-idf/esp_psram/libesp_psram.a
 /home/katrin/IoT/build/esp-idf/esp_gdbstub/libesp_gdbstub.a
 /home/katrin/IoT/build/esp-idf/driver/libdriver.a
 /home/katrin/IoT/build/esp-idf/esp_driver_pcnt/libesp_driver_pcnt.a
@@ -129,6 +130,7 @@
 /home/katrin/IoT/build/esp-idf/esp-tls/libesp-tls.a
 /home/katrin/IoT/build/esp-idf/esp_adc/libesp_adc.a
 /home/katrin/IoT/build/esp-idf/esp_driver_cam/libesp_driver_cam.a
+/home/katrin/IoT/build/esp-idf/esp_psram/libesp_psram.a
 /home/katrin/IoT/build/esp-idf/esp_driver_touch_sens/libesp_driver_touch_sens.a
 /home/katrin/IoT/build/esp-idf/esp_eth/libesp_eth.a
 /home/katrin/IoT/build/esp-idf/esp_hid/libesp_hid.a
@@ -159,5 +161,9 @@
 /home/katrin/IoT/build/esp-idf/usb/libusb.a
 /home/katrin/IoT/build/esp-idf/wifi_provisioning/libwifi_provisioning.a
 /home/katrin/IoT/build/esp-idf/json/libjson.a
+/home/katrin/IoT/build/esp-idf/espressif__esp_jpeg/libespressif__esp_jpeg.a
+/home/katrin/IoT/build/esp-idf/esp32-camera/libesp32-camera.a
+/home/katrin/IoT/build/esp-idf/espressif__esp_jpeg/libespressif__esp_jpeg.a
 /home/katrin/IoT/build/esp-idf/main/libmain.a
 /home/katrin/IoT/build/esp-idf/mqtt/libmqtt.a
+/home/katrin/IoT/build/esp-idf/esp32-camera/libesp32-camera.a

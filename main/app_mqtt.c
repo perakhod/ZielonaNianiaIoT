@@ -91,18 +91,29 @@ static app_config_t app_config = {
 static int64_t get_timestamp_s(void);
 
 static void pump_gpio_init(void) {
+#if APP_CAMERA_ONLY
+    ESP_LOGI(TAG, "Pump GPIO init skipped (camera-only build)");
+    return;
+#else
     gpio_reset_pin(PUMP_GPIO);
     gpio_set_direction(PUMP_GPIO, GPIO_MODE_OUTPUT);
     gpio_set_level(PUMP_GPIO, PUMP_ACTIVE_HIGH ? 0 : 1);
     ESP_LOGI(TAG, "Pump GPIO initialized on pin %d", PUMP_GPIO);
+#endif
 }
 
 static void pump_set_state(const char *state) {
+#if APP_CAMERA_ONLY
+    (void)state;
+    ESP_LOGI(TAG, "Pump control ignored (camera-only build)");
+    return;
+#else
     int level = (strcmp(state, "on") == 0) ? 1 : 0;
     if (!PUMP_ACTIVE_HIGH) {
         level = !level;
     }
     gpio_set_level(PUMP_GPIO, level);
+#endif
 }
 
 static const char *button_mode_to_string(int mode) {
@@ -655,16 +666,17 @@ static void handle_command_message(const char *data, int len) {
         if (s_buzzer_cb) {
             s_buzzer_cb(mode, duration_ms);
         }
-    } else if (strcmp(command, "camera_snapshot") == 0) {
-        ESP_LOGI(TAG, "Camera snapshot requested");
-        mqtt_publish_telemetry_camera_state("capturing");
-        mqtt_publish_ack(request_id, "ok", "");
-        if (s_camera_cb) {
-            s_camera_cb();
-        }
-    } else if (strcmp(command, "telemetry_refresh") == 0) {
-        mqtt_publish_status();
-        mqtt_publish_ack(request_id, "ok", "");
+        } else if (strcmp(command, "camera_snapshot") == 0) {
+            ESP_LOGI(TAG, "Camera snapshot requested");
+            mqtt_publish_ack(request_id, "ok", "");
+            if (s_camera_cb) {
+                s_camera_cb(request_id);
+            } else {
+                mqtt_publish_telemetry_camera_state("error", request_id, 0, 0, "jpeg", 0, 0);
+            }
+        } else if (strcmp(command, "telemetry_refresh") == 0) {
+            mqtt_publish_status();
+            mqtt_publish_ack(request_id, "ok", "");
     } else {
         mqtt_publish_ack(request_id, "error", "unknown command");
     }
@@ -827,9 +839,73 @@ void mqtt_publish_telemetry_button_event(const char *event) {
     mqtt_publish_kv_string(MQTT_TOPIC_TELEMETRY_BUTTON, "event", event);
 }
 
-void mqtt_publish_telemetry_camera_state(const char *state) {
-    // Alternatywa: {"url":"http://.../image.jpg","ts":...}
-    mqtt_publish_kv_string(MQTT_TOPIC_TELEMETRY_CAMERA, "state", state);
+void mqtt_publish_telemetry_camera_state(const char *state, const char *request_id,
+                                         size_t size, int chunks, const char *format,
+                                         int width, int height) {
+    if (!client) {
+        ESP_LOGW(TAG, "MQTT client not ready yet");
+        return;
+    }
+
+    const char *safe_state = state ? state : "";
+    const char *safe_id = request_id ? request_id : "";
+    const char *safe_format = format ? format : "jpeg";
+    int safe_width = width > 0 ? width : 0;
+    int safe_height = height > 0 ? height : 0;
+    char payload[256];
+    int len;
+    int msg_id;
+    int64_t ts_s = get_timestamp_s();
+
+    len = snprintf(payload, sizeof(payload),
+                   "{ \"state\": \"%s\", \"id\": \"%s\", \"size\": %zu, \"chunks\": %d, \"format\": \"%s\", \"width\": %d, \"height\": %d, \"ts\": %" PRId64 " }",
+                   safe_state, safe_id, size, chunks, safe_format, safe_width, safe_height, ts_s);
+
+    if (len <= 0 || len >= (int)sizeof(payload)) {
+        ESP_LOGE(TAG, "Failed to build camera telemetry JSON");
+        return;
+    }
+
+    msg_id = esp_mqtt_client_publish(client, MQTT_TOPIC_TELEMETRY_CAMERA, payload, len, 1, 0);
+    ESP_LOGI(TAG, "Camera telemetry published, msg_id=%d, payload=%s", msg_id, payload);
+}
+
+void mqtt_publish_camera_chunk(const char *request_id, int index, const char *data_base64) {
+    if (!client) {
+        ESP_LOGW(TAG, "MQTT client not ready yet");
+        return;
+    }
+
+    if (!data_base64) {
+        ESP_LOGW(TAG, "Empty camera chunk");
+        return;
+    }
+
+    const char *safe_id = request_id ? request_id : "";
+    size_t payload_len = strlen(safe_id) + strlen(data_base64) + 64;
+    char *payload = malloc(payload_len);
+    if (!payload) {
+        ESP_LOGE(TAG, "Out of memory for camera chunk");
+        return;
+    }
+
+    int len = snprintf(payload, payload_len,
+                       "{ \"id\": \"%s\", \"index\": %d, \"data\": \"%s\" }",
+                       safe_id, index, data_base64);
+    if (len <= 0 || len >= (int)payload_len) {
+        ESP_LOGE(TAG, "Failed to build camera chunk JSON");
+        free(payload);
+        return;
+    }
+
+    int msg_id = esp_mqtt_client_publish(client,
+                                         MQTT_TOPIC_TELEMETRY_CAMERA_CHUNK,
+                                         payload,
+                                         len,
+                                         1,
+                                         0);
+    ESP_LOGI(TAG, "Camera chunk published, msg_id=%d index=%d", msg_id, index);
+    free(payload);
 }
 
 int mqtt_get_telemetry_interval_s(void) {
