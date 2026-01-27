@@ -1,17 +1,5 @@
 menu "Device Configuration"
 
-config APP_WIFI_SSID
-    string "WiFi SSID"
-    default "Katrin's phone"
-    help
-      SSID (network name) for the example to connect to.
-
-config APP_WIFI_PASSWORD
-    string "WiFi Password"
-    default "iamcommunist"
-    help
-      WiFi password (WPA or WPA2) for the example to use.
-
 config APP_MQTT_BROKER_URI
     string "MQTT broker URI"
     default "mqtt://10.49.161.171:1883"

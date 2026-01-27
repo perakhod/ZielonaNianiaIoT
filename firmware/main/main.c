@@ -88,6 +88,7 @@ void app_on_new_wifi_credentials(const char *ssid, const char *pass);
 
 #if !APP_CAMERA_ONLY
 static volatile bool button_pressed = false;
+static volatile uint32_t s_button_isr_count = 0;
 static bool pump_on = false;
 static bool sht3x_ready = false;
 static bool bh1750_ready = false;
@@ -164,13 +165,11 @@ static void beep(uint32_t freq, uint32_t ms)
     ledc_update_duty(BUZZER_MODE, BUZZER_CH);
 }
 
-static void capture_button_snapshot(void)
+static void start_button_ble_pairing(void)
 {
-    char request_id[32];
-    int64_t ts_us = esp_timer_get_time();
-    snprintf(request_id, sizeof(request_id), "btn_%lld", (long long)ts_us);
-    ESP_LOGI("APP", "Button snapshot");
-    app_camera_snapshot(request_id);
+    ESP_LOGI("APP", "Button -> start BLE config");
+    s_stop_ble_on_got_ip = false;
+    ble_config_start();
 }
 
 static void mqtt_buzzer_cb(const char *mode, int duration_ms)
@@ -194,6 +193,7 @@ static void mqtt_buzzer_cb(const char *mode, int duration_ms)
 static void IRAM_ATTR button_isr(void *arg)
 {
     (void)arg;
+    s_button_isr_count++;
     button_pressed = true;
 }
 
@@ -205,12 +205,15 @@ static void gpio_init_all(void)
     gpio_config_t btn = {
         .pin_bit_mask = 1ULL << BUTTON_GPIO,
         .mode         = GPIO_MODE_INPUT,
-        .pull_up_en   = GPIO_PULLUP_ENABLE,
-        .intr_type    = GPIO_INTR_NEGEDGE,
+        .pull_up_en   = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        .intr_type    = GPIO_INTR_POSEDGE,
     };
     ESP_ERROR_CHECK(gpio_config(&btn));
     ESP_ERROR_CHECK(gpio_install_isr_service(0));
     ESP_ERROR_CHECK(gpio_isr_handler_add(BUTTON_GPIO, button_isr, NULL));
+    ESP_LOGI(SUMMARY_TAG, "BUTTON init: gpio=%d pulldown=1 intr=posedge level=%d",
+             BUTTON_GPIO, gpio_get_level(BUTTON_GPIO));
 }
 #endif
 
@@ -735,8 +738,9 @@ static void wifi_init(void)
         ESP_LOGI(TAG, "Stored WiFi creds found -> connect");
         wifi_apply_config_and_connect(wifi_cfg.ssid, wifi_cfg.pass);
     } else {
-        ESP_LOGW(TAG, "No WiFi creds in NVS -> using menuconfig");
-        wifi_apply_config_and_connect(CONFIG_APP_WIFI_SSID, CONFIG_APP_WIFI_PASSWORD);
+        ESP_LOGW(TAG, "No WiFi creds in NVS -> waiting for BLE provisioning");
+        s_stop_ble_on_got_ip = false;
+        ble_config_start();
     }
 }
 
@@ -862,7 +866,10 @@ void app_main(void)
 
         if (button_pressed) {
             button_pressed = false;
-            capture_button_snapshot();
+            uint32_t isr_count = s_button_isr_count;
+            ESP_LOGI(SUMMARY_TAG, "BUTTON press detected: isr_cnt=%u level=%d",
+                     (unsigned)isr_count, gpio_get_level(BUTTON_GPIO));
+            start_button_ble_pairing();
             if (!auto_watering && water_ok) {
                 pump_set(true);
                 beep(2500, 80);
