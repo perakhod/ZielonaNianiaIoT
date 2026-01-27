@@ -6874,6 +6874,16 @@
                 "type": "string"
             },
             {
+                "children": [],
+                "depends_on": null,
+                "help": "HTTP endpoint returning a timezone string or JSON with \\\"tz\\\"/\\\"timezone\\\".",
+                "id": "APP_TZ_SERVER_URL",
+                "name": "APP_TZ_SERVER_URL",
+                "range": null,
+                "title": "Timezone server URL",
+                "type": "string"
+            },
+            {
                 "children": [
                     {
                         "children": [],

@@ -395,7 +395,8 @@ def send_config(client: mqtt.Client, payload: Dict[str, Any],
 
 def run_cli(client: mqtt.Client):
     print("Commands: pump on | pump off | refresh | buzzer beep <ms> | "
-          "camera snapshot | config interval <s> | config thresholds <soil> <water> | "
+          "camera snapshot | config interval <s> | "
+          "config thresholds <soil_min> <soil_max> <water_min> <water_max> | "
           "mode monitor | show | quit")
     while True:
         raw_cmd = input("> ").strip()
@@ -437,12 +438,25 @@ def run_cli(client: mqtt.Client):
                     continue
                 send_config(client, {"telemetry_interval_s": seconds})
                 continue
-            if subcmd == "thresholds" and len(tokens_lower) == 4:
-                soil = parse_int_arg(tokens[2], "soil_threshold", min_value=0, max_value=100)
-                water = parse_int_arg(tokens[3], "water_min", min_value=0, max_value=100)
-                if soil is None or water is None:
+            if subcmd == "thresholds" and len(tokens_lower) == 6:
+                soil_min = parse_int_arg(tokens[2], "soil_min_threshold", min_value=0, max_value=100)
+                soil_max = parse_int_arg(tokens[3], "soil_max_threshold", min_value=0, max_value=100)
+                water_min = parse_int_arg(tokens[4], "water_min_threshold", min_value=0, max_value=100)
+                water_max = parse_int_arg(tokens[5], "water_max_threshold", min_value=0, max_value=100)
+                if None in (soil_min, soil_max, water_min, water_max):
                     continue
-                send_config(client, {"soil_threshold": soil, "water_min": water})
+                if soil_max <= soil_min:
+                    print("Invalid thresholds: soil_max_threshold must be > soil_min_threshold")
+                    continue
+                if water_max <= water_min:
+                    print("Invalid thresholds: water_max_threshold must be > water_min_threshold")
+                    continue
+                send_config(client, {
+                    "soil_min_threshold": soil_min,
+                    "soil_max_threshold": soil_max,
+                    "water_min_threshold": water_min,
+                    "water_max_threshold": water_max,
+                })
                 continue
             if subcmd == "offsets" and len(tokens_lower) == 4:
                 temp = parse_int_arg(tokens[2], "temp_offset", min_value=-50, max_value=50)

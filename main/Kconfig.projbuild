@@ -36,6 +36,12 @@ config APP_MQTT_PASSWORD
     help
       MQTT password for broker authentication (leave empty for none).
 
+config APP_TZ_SERVER_URL
+    string "Timezone server URL"
+    default ""
+    help
+      HTTP endpoint returning a timezone string or JSON with \"tz\"/\"timezone\".
+
 menu "Camera Configuration"
 
 config APP_CAM_PWDN_GPIO

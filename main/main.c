@@ -1,6 +1,9 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
+#include <time.h>
+#include <stdlib.h>
+#include <ctype.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -10,6 +13,11 @@
 #include "esp_err.h"
 #include "esp_event.h"
 #include "esp_timer.h"
+#include "esp_netif_types.h"
+#include "lwip/ip4_addr.h"
+#include "esp_http_client.h"
+#include "cJSON.h"
+#include "esp_sntp.h"
 
 #include "nvs_flash.h"
 #include "esp_wifi.h"
@@ -47,6 +55,8 @@ static const char *SUMMARY_TAG = "APP";
 static EventGroupHandle_t s_wifi_event_group;
 #define WIFI_CONNECTED_BIT BIT0
 static volatile bool wifi_connected = false;
+static bool sntp_started = false;
+static esp_netif_t *s_wifi_netif = NULL;
 
 // ====================== STANY ======================
 
@@ -56,7 +66,6 @@ static bool pump_on = false;
 static bool sht3x_ready = false;
 static bool bh1750_ready = false;
 static bool auto_watering = false;
-static bool low_water_alerted = false;
 static bool low_water_buzzer_active = false;
 static bh1750_t bh1750;
 #endif
@@ -120,7 +129,12 @@ static void beep(uint32_t freq, uint32_t ms)
 
     vTaskDelay(pdMS_TO_TICKS(ms));
 
-    ledc_set_duty(BUZZER_MODE, BUZZER_CH, 0);
+    if (low_water_buzzer_active) {
+        ledc_set_freq(BUZZER_MODE, BUZZER_TIMER, 2000);
+        ledc_set_duty(BUZZER_MODE, BUZZER_CH, BUZZER_DUTY);
+    } else {
+        ledc_set_duty(BUZZER_MODE, BUZZER_CH, 0);
+    }
     ledc_update_duty(BUZZER_MODE, BUZZER_CH);
 }
 
@@ -145,14 +159,6 @@ static void mqtt_buzzer_cb(const char *mode, int duration_ms)
         ledc_set_duty(BUZZER_MODE, BUZZER_CH, 0);
         ledc_update_duty(BUZZER_MODE, BUZZER_CH);
     }
-}
-
-static void low_water_buzzer_task(void *arg)
-{
-    (void)arg;
-    beep(2000, 10000);
-    low_water_buzzer_active = false;
-    vTaskDelete(NULL);
 }
 #endif
 
@@ -208,7 +214,7 @@ static void adc_init_sensors(void)
 
     adc_oneshot_chan_cfg_t chan_cfg = {
         .bitwidth = ADC_BITWIDTH_12,
-        .atten    = ADC_ATTEN_DB_11,
+        .atten    = ADC_ATTEN_DB_12,
     };
     ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle, soil_adc_channel, &chan_cfg));
     ESP_ERROR_CHECK(adc_oneshot_config_channel(adc_handle_water, water_adc_channel, &chan_cfg));
@@ -226,8 +232,8 @@ static int soil_read_raw(void)
 
 static int soil_level_percent(int raw)
 {
-    const int dry = 3200;
-    const int wet = 1500;
+    const int dry = mqtt_get_soil_dry_raw();
+    const int wet = mqtt_get_soil_wet_raw();
 
     if (raw >= dry) {
         return 0;
@@ -247,8 +253,8 @@ static int water_read_raw(void)
 
 static int water_level_percent(int raw)
 {
-    const int min = 650;
-    const int max = 2000;
+    const int min = mqtt_get_water_min_raw();
+    const int max = mqtt_get_water_max_raw();
 
     if (raw <= min) {
         return 0;
@@ -350,7 +356,212 @@ static void wifi_event_handler(void *arg, esp_event_base_t base,
     else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         wifi_connected = true;
         xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
-        mqtt_app_start();
+        if (s_wifi_netif) {
+            esp_netif_dns_info_t dns = {0};
+            if (esp_netif_get_dns_info(s_wifi_netif, ESP_NETIF_DNS_MAIN, &dns) == ESP_OK) {
+                ESP_LOGI(TAG, "DNS: %d.%d.%d.%d",
+                         ip4_addr1_16(&dns.ip.u_addr.ip4),
+                         ip4_addr2_16(&dns.ip.u_addr.ip4),
+                         ip4_addr3_16(&dns.ip.u_addr.ip4),
+                         ip4_addr4_16(&dns.ip.u_addr.ip4));
+            } else {
+                ESP_LOGW(TAG, "DNS: failed to read");
+            }
+        }
+    }
+}
+
+static bool is_time_synced(void)
+{
+    time_t now = 0;
+    struct tm timeinfo = {0};
+    time(&now);
+    localtime_r(&now, &timeinfo);
+    return timeinfo.tm_year >= (2016 - 1900);
+}
+
+static void trim_whitespace(char *s)
+{
+    if (!s) {
+        return;
+    }
+
+    char *start = s;
+    while (*start && isspace((unsigned char)*start)) {
+        start++;
+    }
+    if (start != s) {
+        memmove(s, start, strlen(start) + 1);
+    }
+
+    size_t len = strlen(s);
+    while (len > 0 && isspace((unsigned char)s[len - 1])) {
+        s[len - 1] = '\0';
+        len--;
+    }
+}
+
+static bool parse_timezone_json(const char *json, char *out, size_t out_len)
+{
+    if (!json || !out || out_len == 0) {
+        return false;
+    }
+
+    cJSON *root = cJSON_Parse(json);
+    if (!root) {
+        return false;
+    }
+
+    const char *keys[] = {"tz", "timezone", "time_zone"};
+    const char *value = NULL;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        cJSON *item = cJSON_GetObjectItemCaseSensitive(root, keys[i]);
+        if (cJSON_IsString(item) && item->valuestring) {
+            value = item->valuestring;
+            break;
+        }
+    }
+
+    if (value) {
+        snprintf(out, out_len, "%s", value);
+    }
+
+    cJSON_Delete(root);
+    return value != NULL;
+}
+
+static bool fetch_timezone_from_server(char *out, size_t out_len)
+{
+    if (!out || out_len == 0) {
+        return false;
+    }
+    out[0] = '\0';
+
+    if (CONFIG_APP_TZ_SERVER_URL[0] == '\0') {
+        ESP_LOGI(TAG, "Timezone server URL not set; skipping");
+        return false;
+    }
+
+    esp_http_client_config_t config = {
+        .url = CONFIG_APP_TZ_SERVER_URL,
+        .timeout_ms = 5000,
+    };
+
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) {
+        ESP_LOGW(TAG, "Timezone HTTP client init failed");
+        return false;
+    }
+
+    esp_err_t err = esp_http_client_open(client, 0);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Timezone HTTP open failed: %s", esp_err_to_name(err));
+        esp_http_client_cleanup(client);
+        return false;
+    }
+
+    int content_length = esp_http_client_fetch_headers(client);
+    if (content_length < 0) {
+        ESP_LOGW(TAG, "Timezone HTTP fetch headers failed");
+    }
+
+    int total = 0;
+    while (total < (int)out_len - 1) {
+        int read = esp_http_client_read(client, out + total, (int)out_len - 1 - total);
+        if (read <= 0) {
+            break;
+        }
+        total += read;
+    }
+    out[total] = '\0';
+
+    int status = esp_http_client_get_status_code(client);
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+
+    if (status < 200 || status >= 300) {
+        ESP_LOGW(TAG, "Timezone HTTP status %d", status);
+        return false;
+    }
+
+    trim_whitespace(out);
+    if (out[0] == '\0') {
+        ESP_LOGW(TAG, "Timezone HTTP response empty");
+        return false;
+    }
+
+    if (out[0] == '{') {
+        char tz_buf[96] = {0};
+        if (!parse_timezone_json(out, tz_buf, sizeof(tz_buf))) {
+            ESP_LOGW(TAG, "Timezone JSON missing tz field");
+            return false;
+        }
+        snprintf(out, out_len, "%s", tz_buf);
+        trim_whitespace(out);
+    }
+
+    return out[0] != '\0';
+}
+
+static void timezone_apply(const char *tz)
+{
+    if (!tz || tz[0] == '\0') {
+        return;
+    }
+
+    setenv("TZ", tz, 1);
+    tzset();
+    ESP_LOGI(TAG, "Timezone set to: %s", tz);
+    if (strchr(tz, '/')) {
+        ESP_LOGW(TAG, "Timezone looks like IANA name; ensure POSIX TZ string if time is wrong");
+    }
+}
+
+static void timezone_sync_from_server(void)
+{
+    char tz[128] = {0};
+    if (fetch_timezone_from_server(tz, sizeof(tz))) {
+        timezone_apply(tz);
+    } else {
+        ESP_LOGW(TAG, "Timezone fetch failed; using default TZ");
+    }
+}
+
+static void time_sync_start(void)
+{
+    if (sntp_started) {
+        return;
+    }
+
+    sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    sntp_setservername(0, "pool.ntp.org");
+    sntp_init();
+    sntp_started = true;
+    ESP_LOGI(TAG, "SNTP initialized");
+}
+
+static void time_sync_wait(void)
+{
+    const int retry_count = 15;
+    int retry = 0;
+
+    while (!is_time_synced() && retry < retry_count) {
+        ESP_LOGI(TAG, "Waiting for time sync (%d/%d) status=%d",
+                 retry + 1, retry_count, sntp_get_sync_status());
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        retry++;
+    }
+
+    if (is_time_synced()) {
+        time_t now = 0;
+        struct tm timeinfo = {0};
+        time(&now);
+        localtime_r(&now, &timeinfo);
+        ESP_LOGI(TAG, "Time synchronized: %04d-%02d-%02d %02d:%02d:%02d",
+                 timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday,
+                 timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
+    } else {
+        ESP_LOGW(TAG, "Time sync timeout; continuing without guaranteed time");
     }
 }
 
@@ -360,7 +571,7 @@ static void wifi_init(void)
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_sta();
+    s_wifi_netif = esp_netif_create_default_wifi_sta();
 
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event_handler, NULL));
@@ -419,6 +630,12 @@ void app_main(void)
     xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT,
                         pdFALSE, pdFALSE, portMAX_DELAY);
 
+    timezone_sync_from_server();
+    time_sync_start();
+    time_sync_wait();
+
+    mqtt_app_start();
+
 #if !APP_CAMERA_ONLY
     beep(2000, 100);
 #endif
@@ -429,7 +646,11 @@ void app_main(void)
         int soil_level = soil_level_percent(soil_raw);
         int water_raw = water_read_raw();
         int water_level = water_level_percent(water_raw);
-        bool water_ok = water_level >= mqtt_get_water_min();
+        int soil_min = mqtt_get_soil_min_threshold();
+        int soil_max = mqtt_get_soil_max_threshold();
+        int water_min = mqtt_get_water_min_threshold();
+        int water_max = mqtt_get_water_max_threshold();
+        bool water_ok = water_level >= water_min;
         bool temp_ok = false;
         bool hum_ok = false;
         bool light_ok = false;
@@ -461,23 +682,23 @@ void app_main(void)
             }
         }
 
-        if (water_level < 10) {
-            if (!low_water_alerted && !low_water_buzzer_active) {
-                low_water_alerted = true;
-                low_water_buzzer_active = true;
-                xTaskCreate(low_water_buzzer_task,
-                            "low_water_buzzer", 2048, NULL, 5, NULL);
-            }
-        } else {
-            low_water_alerted = false;
+        if (!low_water_buzzer_active && water_level < water_min) {
+            low_water_buzzer_active = true;
+            ledc_set_freq(BUZZER_MODE, BUZZER_TIMER, 2000);
+            ledc_set_duty(BUZZER_MODE, BUZZER_CH, BUZZER_DUTY);
+            ledc_update_duty(BUZZER_MODE, BUZZER_CH);
+        } else if (low_water_buzzer_active && water_level > water_max) {
+            low_water_buzzer_active = false;
+            ledc_set_duty(BUZZER_MODE, BUZZER_CH, 0);
+            ledc_update_duty(BUZZER_MODE, BUZZER_CH);
         }
 
         if (auto_watering) {
-            if (!water_ok || soil_level >= 80) {
+            if (!water_ok || soil_level >= soil_max) {
                 pump_set(false);
                 auto_watering = false;
             }
-        } else if (soil_level < 20 && water_ok) {
+        } else if (soil_level < soil_min && water_ok) {
             pump_set(true);
             auto_watering = true;
         }

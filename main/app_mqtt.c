@@ -2,8 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <sys/time.h>
-#include <inttypes.h>
+#include <time.h>
 #include "esp_log.h"
 #include "esp_err.h"
 #include "mqtt_client.h"
@@ -38,22 +37,41 @@ static char s_user_hash[65] = {0};
 #endif
 
 #define NVS_NAMESPACE "mqtt_cfg"
-#define NVS_KEY_TELEMETRY_INTERVAL "telemetry_interval_s"
+// NVS key names must be <= 15 chars.
+#define NVS_KEY_TELEMETRY_INTERVAL "telemetry_s"
+#define NVS_KEY_TELEMETRY_INTERVAL_OLD "telemetry_interval_s"
 #define NVS_KEY_SOIL_THRESHOLD "soil_threshold"
 #define NVS_KEY_WATER_MIN "water_min"
+#define NVS_KEY_SOIL_MIN_THRESHOLD "soil_min_thr"
+#define NVS_KEY_SOIL_MAX_THRESHOLD "soil_max_thr"
+#define NVS_KEY_WATER_MIN_THRESHOLD "water_min_thr"
+#define NVS_KEY_WATER_MAX_THRESHOLD "water_max_thr"
 #define NVS_KEY_TEMP_OFFSET "temp_offset"
 #define NVS_KEY_HUMIDITY_OFFSET "humidity_offset"
 #define NVS_KEY_LIGHT_THRESHOLD "light_threshold"
-#define NVS_KEY_PUMP_MAX_SECONDS "pump_max_seconds"
+#define NVS_KEY_PUMP_MAX_SECONDS "pump_max_s"
+#define NVS_KEY_PUMP_MAX_SECONDS_OLD "pump_max_seconds"
 #define NVS_KEY_BUTTON_MODE "button_mode"
+#define NVS_KEY_SOIL_DRY_RAW "soil_dry_raw"
+#define NVS_KEY_SOIL_WET_RAW "soil_wet_raw"
+#define NVS_KEY_WATER_MIN_RAW "water_min_raw"
+#define NVS_KEY_WATER_MAX_RAW "water_max_raw"
 
 #define DEFAULT_TELEMETRY_INTERVAL_S 10
 #define DEFAULT_SOIL_THRESHOLD 50
 #define DEFAULT_WATER_MIN 20
+#define DEFAULT_SOIL_MIN_THRESHOLD 50
+#define DEFAULT_SOIL_MAX_THRESHOLD 60
+#define DEFAULT_WATER_MIN_THRESHOLD 20
+#define DEFAULT_WATER_MAX_THRESHOLD 30
 #define DEFAULT_TEMP_OFFSET 0
 #define DEFAULT_HUMIDITY_OFFSET 0
 #define DEFAULT_LIGHT_THRESHOLD 0
 #define DEFAULT_PUMP_MAX_SECONDS 60
+#define DEFAULT_SOIL_DRY_RAW 3200
+#define DEFAULT_SOIL_WET_RAW 1500
+#define DEFAULT_WATER_MIN_RAW 650
+#define DEFAULT_WATER_MAX_RAW 2000
 
 #define MIN_TEMP_OFFSET -50
 #define MAX_TEMP_OFFSET 50
@@ -61,6 +79,8 @@ static char s_user_hash[65] = {0};
 #define MAX_HUMIDITY_OFFSET 50
 #define MAX_LIGHT_THRESHOLD 200000
 #define MAX_PUMP_MAX_SECONDS 86400
+#define ADC_RAW_MIN 0
+#define ADC_RAW_MAX 4095
 
 #define BUTTON_MODE_MANUAL 0
 #define BUTTON_MODE_TOGGLE_PUMP 1
@@ -69,25 +89,41 @@ typedef struct {
     int telemetry_interval_s;
     int soil_threshold;
     int water_min;
+    int soil_min_threshold;
+    int soil_max_threshold;
+    int water_min_threshold;
+    int water_max_threshold;
     int temp_offset;
     int humidity_offset;
     int light_threshold;
     int pump_max_seconds;
     int button_mode;
+    int soil_dry_raw;
+    int soil_wet_raw;
+    int water_min_raw;
+    int water_max_raw;
 } app_config_t;
 
 static app_config_t app_config = {
     .telemetry_interval_s = DEFAULT_TELEMETRY_INTERVAL_S,
     .soil_threshold = DEFAULT_SOIL_THRESHOLD,
     .water_min = DEFAULT_WATER_MIN,
+    .soil_min_threshold = DEFAULT_SOIL_MIN_THRESHOLD,
+    .soil_max_threshold = DEFAULT_SOIL_MAX_THRESHOLD,
+    .water_min_threshold = DEFAULT_WATER_MIN_THRESHOLD,
+    .water_max_threshold = DEFAULT_WATER_MAX_THRESHOLD,
     .temp_offset = DEFAULT_TEMP_OFFSET,
     .humidity_offset = DEFAULT_HUMIDITY_OFFSET,
     .light_threshold = DEFAULT_LIGHT_THRESHOLD,
     .pump_max_seconds = DEFAULT_PUMP_MAX_SECONDS,
     .button_mode = BUTTON_MODE_MANUAL,
+    .soil_dry_raw = DEFAULT_SOIL_DRY_RAW,
+    .soil_wet_raw = DEFAULT_SOIL_WET_RAW,
+    .water_min_raw = DEFAULT_WATER_MIN_RAW,
+    .water_max_raw = DEFAULT_WATER_MAX_RAW,
 };
 
-static int64_t get_timestamp_s(void);
+static const char *get_timestamp_iso(char *buf, size_t len);
 
 static void pump_gpio_init(void) {
 #if APP_CAMERA_ONLY
@@ -161,6 +197,9 @@ static void load_config_from_nvs(void) {
 
     int32_t value = 0;
     err = nvs_get_i32(handle, NVS_KEY_TELEMETRY_INTERVAL, &value);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        err = nvs_get_i32(handle, NVS_KEY_TELEMETRY_INTERVAL_OLD, &value);
+    }
     if (err == ESP_OK && value > 0) {
         app_config.telemetry_interval_s = value;
     }
@@ -174,6 +213,67 @@ static void load_config_from_nvs(void) {
     if (err == ESP_OK) {
         app_config.water_min = value;
     }
+
+    bool soil_min_set = false;
+    bool soil_max_set = false;
+    bool water_min_set = false;
+    bool water_max_set = false;
+
+    err = nvs_get_i32(handle, NVS_KEY_SOIL_MIN_THRESHOLD, &value);
+    if (err == ESP_OK && value >= 0 && value <= 100) {
+        app_config.soil_min_threshold = value;
+        soil_min_set = true;
+    }
+
+    err = nvs_get_i32(handle, NVS_KEY_SOIL_MAX_THRESHOLD, &value);
+    if (err == ESP_OK && value >= 0 && value <= 100) {
+        app_config.soil_max_threshold = value;
+        soil_max_set = true;
+    }
+
+    err = nvs_get_i32(handle, NVS_KEY_WATER_MIN_THRESHOLD, &value);
+    if (err == ESP_OK && value >= 0 && value <= 100) {
+        app_config.water_min_threshold = value;
+        water_min_set = true;
+    }
+
+    err = nvs_get_i32(handle, NVS_KEY_WATER_MAX_THRESHOLD, &value);
+    if (err == ESP_OK && value >= 0 && value <= 100) {
+        app_config.water_max_threshold = value;
+        water_max_set = true;
+    }
+
+    if (!soil_min_set && app_config.soil_threshold >= 0 && app_config.soil_threshold <= 100) {
+        app_config.soil_min_threshold = app_config.soil_threshold;
+    }
+    if (!water_min_set && app_config.water_min >= 0 && app_config.water_min <= 100) {
+        app_config.water_min_threshold = app_config.water_min;
+    }
+    if (!soil_max_set) {
+        int candidate = app_config.soil_min_threshold +
+                        (DEFAULT_SOIL_MAX_THRESHOLD - DEFAULT_SOIL_MIN_THRESHOLD);
+        app_config.soil_max_threshold = candidate > 100 ? 100 : candidate;
+    }
+    if (!water_max_set) {
+        int candidate = app_config.water_min_threshold +
+                        (DEFAULT_WATER_MAX_THRESHOLD - DEFAULT_WATER_MIN_THRESHOLD);
+        app_config.water_max_threshold = candidate > 100 ? 100 : candidate;
+    }
+
+    if (app_config.soil_max_threshold <= app_config.soil_min_threshold) {
+        ESP_LOGW(TAG, "Invalid soil thresholds in NVS; using defaults");
+        app_config.soil_min_threshold = DEFAULT_SOIL_MIN_THRESHOLD;
+        app_config.soil_max_threshold = DEFAULT_SOIL_MAX_THRESHOLD;
+    }
+
+    if (app_config.water_max_threshold <= app_config.water_min_threshold) {
+        ESP_LOGW(TAG, "Invalid water thresholds in NVS; using defaults");
+        app_config.water_min_threshold = DEFAULT_WATER_MIN_THRESHOLD;
+        app_config.water_max_threshold = DEFAULT_WATER_MAX_THRESHOLD;
+    }
+
+    app_config.soil_threshold = app_config.soil_min_threshold;
+    app_config.water_min = app_config.water_min_threshold;
 
     err = nvs_get_i32(handle, NVS_KEY_TEMP_OFFSET, &value);
     if (err == ESP_OK) {
@@ -191,6 +291,9 @@ static void load_config_from_nvs(void) {
     }
 
     err = nvs_get_i32(handle, NVS_KEY_PUMP_MAX_SECONDS, &value);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        err = nvs_get_i32(handle, NVS_KEY_PUMP_MAX_SECONDS_OLD, &value);
+    }
     if (err == ESP_OK && value > 0) {
         app_config.pump_max_seconds = value;
     }
@@ -200,11 +303,46 @@ static void load_config_from_nvs(void) {
         app_config.button_mode = value;
     }
 
+    err = nvs_get_i32(handle, NVS_KEY_SOIL_DRY_RAW, &value);
+    if (err == ESP_OK && value >= ADC_RAW_MIN && value <= ADC_RAW_MAX) {
+        app_config.soil_dry_raw = value;
+    }
+
+    err = nvs_get_i32(handle, NVS_KEY_SOIL_WET_RAW, &value);
+    if (err == ESP_OK && value >= ADC_RAW_MIN && value <= ADC_RAW_MAX) {
+        app_config.soil_wet_raw = value;
+    }
+
+    err = nvs_get_i32(handle, NVS_KEY_WATER_MIN_RAW, &value);
+    if (err == ESP_OK && value >= ADC_RAW_MIN && value <= ADC_RAW_MAX) {
+        app_config.water_min_raw = value;
+    }
+
+    err = nvs_get_i32(handle, NVS_KEY_WATER_MAX_RAW, &value);
+    if (err == ESP_OK && value >= ADC_RAW_MIN && value <= ADC_RAW_MAX) {
+        app_config.water_max_raw = value;
+    }
+
+    if (app_config.soil_wet_raw >= app_config.soil_dry_raw) {
+        ESP_LOGW(TAG, "Invalid soil calibration in NVS; using defaults");
+        app_config.soil_dry_raw = DEFAULT_SOIL_DRY_RAW;
+        app_config.soil_wet_raw = DEFAULT_SOIL_WET_RAW;
+    }
+
+    if (app_config.water_min_raw >= app_config.water_max_raw) {
+        ESP_LOGW(TAG, "Invalid water calibration in NVS; using defaults");
+        app_config.water_min_raw = DEFAULT_WATER_MIN_RAW;
+        app_config.water_max_raw = DEFAULT_WATER_MAX_RAW;
+    }
+
     nvs_close(handle);
     ESP_LOGI(TAG, "Config loaded: telemetry=%ds soil=%d water=%d",
              app_config.telemetry_interval_s,
              app_config.soil_threshold,
              app_config.water_min);
+    ESP_LOGI(TAG, "Config loaded: soil_min=%d soil_max=%d water_min=%d water_max=%d",
+             app_config.soil_min_threshold, app_config.soil_max_threshold,
+             app_config.water_min_threshold, app_config.water_max_threshold);
     ESP_LOGI(TAG, "Config loaded: temp_offset=%d humidity_offset=%d light_threshold=%d",
              app_config.temp_offset,
              app_config.humidity_offset,
@@ -212,6 +350,9 @@ static void load_config_from_nvs(void) {
     ESP_LOGI(TAG, "Config loaded: pump_max_seconds=%d button_mode=%s",
              app_config.pump_max_seconds,
              button_mode_to_string(app_config.button_mode));
+    ESP_LOGI(TAG, "Config loaded: soil_dry_raw=%d soil_wet_raw=%d water_min_raw=%d water_max_raw=%d",
+             app_config.soil_dry_raw, app_config.soil_wet_raw,
+             app_config.water_min_raw, app_config.water_max_raw);
 }
 
 static bool save_config_to_nvs(const app_config_t *cfg, char *err_msg, size_t err_len) {
@@ -239,6 +380,34 @@ static bool save_config_to_nvs(const app_config_t *cfg, char *err_msg, size_t er
     err = nvs_set_i32(handle, NVS_KEY_WATER_MIN, cfg->water_min);
     if (err != ESP_OK) {
         snprintf(err_msg, err_len, "nvs set water failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_SOIL_MIN_THRESHOLD, cfg->soil_min_threshold);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set soil min failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_SOIL_MAX_THRESHOLD, cfg->soil_max_threshold);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set soil max failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_WATER_MIN_THRESHOLD, cfg->water_min_threshold);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set water min failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_WATER_MAX_THRESHOLD, cfg->water_max_threshold);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set water max failed");
         nvs_close(handle);
         return false;
     }
@@ -274,6 +443,34 @@ static bool save_config_to_nvs(const app_config_t *cfg, char *err_msg, size_t er
     err = nvs_set_i32(handle, NVS_KEY_BUTTON_MODE, cfg->button_mode);
     if (err != ESP_OK) {
         snprintf(err_msg, err_len, "nvs set button mode failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_SOIL_DRY_RAW, cfg->soil_dry_raw);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set soil_dry_raw failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_SOIL_WET_RAW, cfg->soil_wet_raw);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set soil_wet_raw failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_WATER_MIN_RAW, cfg->water_min_raw);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set water_min_raw failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_WATER_MAX_RAW, cfg->water_max_raw);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set water_max_raw failed");
         nvs_close(handle);
         return false;
     }
@@ -358,11 +555,12 @@ static void mqtt_publish_status(void) {
     char payload[128];
     int len;
     int msg_id;
-    int64_t ts_s = get_timestamp_s();
+    char ts_iso[32];
+    get_timestamp_iso(ts_iso, sizeof(ts_iso));
 
     len = snprintf(payload, sizeof(payload),
-                   "{ \"pump_state\": \"%s\", \"ts\": %" PRId64 " }",
-                   current_pump_state, ts_s);
+                   "{ \"pump_state\": \"%s\", \"ts\": \"%s\" }",
+                   current_pump_state, ts_iso);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build status JSON");
@@ -388,11 +586,12 @@ static void mqtt_publish_value_float(const char *topic, float value) {
     char payload[128];
     int len;
     int msg_id;
-    int64_t ts_s = get_timestamp_s();
+    char ts_iso[32];
+    get_timestamp_iso(ts_iso, sizeof(ts_iso));
 
     len = snprintf(payload, sizeof(payload),
-                   "{ \"value\": %.2f, \"ts\": %" PRId64 " }",
-                   value, ts_s);
+                   "{ \"value\": %.2f, \"ts\": \"%s\" }",
+                   value, ts_iso);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build telemetry JSON");
@@ -412,11 +611,12 @@ static void mqtt_publish_value_int(const char *topic, int value) {
     char payload[128];
     int len;
     int msg_id;
-    int64_t ts_s = get_timestamp_s();
+    char ts_iso[32];
+    get_timestamp_iso(ts_iso, sizeof(ts_iso));
 
     len = snprintf(payload, sizeof(payload),
-                   "{ \"value\": %d, \"ts\": %" PRId64 " }",
-                   value, ts_s);
+                   "{ \"value\": %d, \"ts\": \"%s\" }",
+                   value, ts_iso);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build telemetry JSON");
@@ -437,11 +637,12 @@ static void mqtt_publish_kv_string(const char *topic, const char *key, const cha
     char payload[128];
     int len;
     int msg_id;
-    int64_t ts_s = get_timestamp_s();
+    char ts_iso[32];
+    get_timestamp_iso(ts_iso, sizeof(ts_iso));
 
     len = snprintf(payload, sizeof(payload),
-                   "{ \"%s\": \"%s\", \"ts\": %" PRId64 " }",
-                   key, safe_value, ts_s);
+                   "{ \"%s\": \"%s\", \"ts\": \"%s\" }",
+                   key, safe_value, ts_iso);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build telemetry JSON");
@@ -501,6 +702,59 @@ static void handle_config_message(const char *data, int len) {
             return;
         }
         next.water_min = water->valueint;
+        changed = true;
+    }
+
+    bool soil_min_set = false;
+    bool soil_max_set = false;
+    bool water_min_set = false;
+    bool water_max_set = false;
+
+    cJSON *soil_min = cJSON_GetObjectItemCaseSensitive(root, "soil_min_threshold");
+    if (soil_min) {
+        if (!cJSON_IsNumber(soil_min) || soil_min->valueint < 0 || soil_min->valueint > 100) {
+            mqtt_publish_ack(request_id, "error", "invalid soil_min_threshold");
+            cJSON_Delete(root);
+            return;
+        }
+        next.soil_min_threshold = soil_min->valueint;
+        soil_min_set = true;
+        changed = true;
+    }
+
+    cJSON *soil_max = cJSON_GetObjectItemCaseSensitive(root, "soil_max_threshold");
+    if (soil_max) {
+        if (!cJSON_IsNumber(soil_max) || soil_max->valueint < 0 || soil_max->valueint > 100) {
+            mqtt_publish_ack(request_id, "error", "invalid soil_max_threshold");
+            cJSON_Delete(root);
+            return;
+        }
+        next.soil_max_threshold = soil_max->valueint;
+        soil_max_set = true;
+        changed = true;
+    }
+
+    cJSON *water_min_thr = cJSON_GetObjectItemCaseSensitive(root, "water_min_threshold");
+    if (water_min_thr) {
+        if (!cJSON_IsNumber(water_min_thr) || water_min_thr->valueint < 0 || water_min_thr->valueint > 100) {
+            mqtt_publish_ack(request_id, "error", "invalid water_min_threshold");
+            cJSON_Delete(root);
+            return;
+        }
+        next.water_min_threshold = water_min_thr->valueint;
+        water_min_set = true;
+        changed = true;
+    }
+
+    cJSON *water_max_thr = cJSON_GetObjectItemCaseSensitive(root, "water_max_threshold");
+    if (water_max_thr) {
+        if (!cJSON_IsNumber(water_max_thr) || water_max_thr->valueint < 0 || water_max_thr->valueint > 100) {
+            mqtt_publish_ack(request_id, "error", "invalid water_max_threshold");
+            cJSON_Delete(root);
+            return;
+        }
+        next.water_max_threshold = water_max_thr->valueint;
+        water_max_set = true;
         changed = true;
     }
 
@@ -575,8 +829,107 @@ static void handle_config_message(const char *data, int len) {
         changed = true;
     }
 
+    cJSON *soil_dry_raw = cJSON_GetObjectItemCaseSensitive(root, "soil_dry_raw");
+    if (soil_dry_raw) {
+        if (!cJSON_IsNumber(soil_dry_raw) ||
+            soil_dry_raw->valueint < ADC_RAW_MIN ||
+            soil_dry_raw->valueint > ADC_RAW_MAX) {
+            mqtt_publish_ack(request_id, "error", "invalid soil_dry_raw");
+            cJSON_Delete(root);
+            return;
+        }
+        next.soil_dry_raw = soil_dry_raw->valueint;
+        changed = true;
+    }
+
+    cJSON *soil_wet_raw = cJSON_GetObjectItemCaseSensitive(root, "soil_wet_raw");
+    if (soil_wet_raw) {
+        if (!cJSON_IsNumber(soil_wet_raw) ||
+            soil_wet_raw->valueint < ADC_RAW_MIN ||
+            soil_wet_raw->valueint > ADC_RAW_MAX) {
+            mqtt_publish_ack(request_id, "error", "invalid soil_wet_raw");
+            cJSON_Delete(root);
+            return;
+        }
+        next.soil_wet_raw = soil_wet_raw->valueint;
+        changed = true;
+    }
+
+    cJSON *water_min_raw = cJSON_GetObjectItemCaseSensitive(root, "water_min_raw");
+    if (water_min_raw) {
+        if (!cJSON_IsNumber(water_min_raw) ||
+            water_min_raw->valueint < ADC_RAW_MIN ||
+            water_min_raw->valueint > ADC_RAW_MAX) {
+            mqtt_publish_ack(request_id, "error", "invalid water_min_raw");
+            cJSON_Delete(root);
+            return;
+        }
+        next.water_min_raw = water_min_raw->valueint;
+        changed = true;
+    }
+
+    cJSON *water_max_raw = cJSON_GetObjectItemCaseSensitive(root, "water_max_raw");
+    if (water_max_raw) {
+        if (!cJSON_IsNumber(water_max_raw) ||
+            water_max_raw->valueint < ADC_RAW_MIN ||
+            water_max_raw->valueint > ADC_RAW_MAX) {
+            mqtt_publish_ack(request_id, "error", "invalid water_max_raw");
+            cJSON_Delete(root);
+            return;
+        }
+        next.water_max_raw = water_max_raw->valueint;
+        changed = true;
+    }
+
     if (!changed) {
         mqtt_publish_ack(request_id, "error", "no config fields");
+        cJSON_Delete(root);
+        return;
+    }
+
+    if (soil && !soil_min_set) {
+        next.soil_min_threshold = next.soil_threshold;
+        soil_min_set = true;
+    }
+    if (water && !water_min_set) {
+        next.water_min_threshold = next.water_min;
+        water_min_set = true;
+    }
+
+    if (soil_min_set && !soil_max_set && next.soil_max_threshold <= next.soil_min_threshold) {
+        int candidate = next.soil_min_threshold +
+                        (DEFAULT_SOIL_MAX_THRESHOLD - DEFAULT_SOIL_MIN_THRESHOLD);
+        next.soil_max_threshold = candidate > 100 ? 100 : candidate;
+    }
+    if (water_min_set && !water_max_set && next.water_max_threshold <= next.water_min_threshold) {
+        int candidate = next.water_min_threshold +
+                        (DEFAULT_WATER_MAX_THRESHOLD - DEFAULT_WATER_MIN_THRESHOLD);
+        next.water_max_threshold = candidate > 100 ? 100 : candidate;
+    }
+
+    if (next.soil_max_threshold <= next.soil_min_threshold) {
+        mqtt_publish_ack(request_id, "error", "soil_max_threshold must be > soil_min_threshold");
+        cJSON_Delete(root);
+        return;
+    }
+
+    if (next.water_max_threshold <= next.water_min_threshold) {
+        mqtt_publish_ack(request_id, "error", "water_max_threshold must be > water_min_threshold");
+        cJSON_Delete(root);
+        return;
+    }
+
+    next.soil_threshold = next.soil_min_threshold;
+    next.water_min = next.water_min_threshold;
+
+    if (next.soil_wet_raw >= next.soil_dry_raw) {
+        mqtt_publish_ack(request_id, "error", "soil_wet_raw must be < soil_dry_raw");
+        cJSON_Delete(root);
+        return;
+    }
+
+    if (next.water_min_raw >= next.water_max_raw) {
+        mqtt_publish_ack(request_id, "error", "water_min_raw must be < water_max_raw");
         cJSON_Delete(root);
         return;
     }
@@ -599,6 +952,12 @@ static void handle_config_message(const char *data, int len) {
     ESP_LOGI(TAG, "CONFIG updated: pump_max_seconds=%d button_mode=%s",
              app_config.pump_max_seconds,
              button_mode_to_string(app_config.button_mode));
+    ESP_LOGI(TAG, "CONFIG updated: soil_min=%d soil_max=%d water_min=%d water_max=%d",
+             app_config.soil_min_threshold, app_config.soil_max_threshold,
+             app_config.water_min_threshold, app_config.water_max_threshold);
+    ESP_LOGI(TAG, "CONFIG updated: soil_dry_raw=%d soil_wet_raw=%d water_min_raw=%d water_max_raw=%d",
+             app_config.soil_dry_raw, app_config.soil_wet_raw,
+             app_config.water_min_raw, app_config.water_max_raw);
     mqtt_publish_ack(request_id, "ok", "");
     cJSON_Delete(root);
 }
@@ -731,12 +1090,22 @@ static void mqtt_event_handler(void *handler_args,
     mqtt_event_handler_cb(event_data);
 }
 
-static int64_t get_timestamp_s(void) {
-    struct timeval now;
-    if (gettimeofday(&now, NULL) != 0) {
-        return 0;
+static const char *get_timestamp_iso(char *buf, size_t len) {
+    time_t now = 0;
+    struct tm timeinfo = {0};
+    time(&now);
+    if (localtime_r(&now, &timeinfo) == NULL) {
+        if (len > 0) {
+            buf[0] = '\0';
+        }
+        return buf;
     }
-    return (int64_t)now.tv_sec;
+    if (strftime(buf, len, "%Y-%m-%dT%H:%M:%S%z", &timeinfo) == 0) {
+        if (len > 0) {
+            buf[0] = '\0';
+        }
+    }
+    return buf;
 }
 
 void mqtt_app_start(void) {
@@ -771,16 +1140,16 @@ void mqtt_publish_telemetry(int soil_moisture, int water_level,
     char payload[128];
     int len;
     int msg_id;
-    int64_t ts_s;
+    char ts_iso[32];
 
     if (pump_state) {
         strncpy(current_pump_state, pump_state, sizeof(current_pump_state) - 1);
         current_pump_state[sizeof(current_pump_state) - 1] = '\0';
     }
-    ts_s = get_timestamp_s();
+    get_timestamp_iso(ts_iso, sizeof(ts_iso));
     len = snprintf(payload, sizeof(payload),
-                   "{ \"value\": %d, \"ts\": %" PRId64 " }",
-                   soil_moisture, ts_s);
+                   "{ \"value\": %d, \"ts\": \"%s\" }",
+                   soil_moisture, ts_iso);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build soil_moisture JSON");
@@ -795,10 +1164,10 @@ void mqtt_publish_telemetry(int soil_moisture, int water_level,
                  msg_id, payload);
     }
 
-    ts_s = get_timestamp_s();
+    get_timestamp_iso(ts_iso, sizeof(ts_iso));
     len = snprintf(payload, sizeof(payload),
-                   "{ \"value\": %d, \"ts\": %" PRId64 " }",
-                   water_level, ts_s);
+                   "{ \"value\": %d, \"ts\": \"%s\" }",
+                   water_level, ts_iso);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build water_level JSON");
@@ -852,11 +1221,12 @@ void mqtt_publish_telemetry_camera_state(const char *state, const char *request_
     char payload[256];
     int len;
     int msg_id;
-    int64_t ts_s = get_timestamp_s();
+    char ts_iso[32];
+    get_timestamp_iso(ts_iso, sizeof(ts_iso));
 
     len = snprintf(payload, sizeof(payload),
-                   "{ \"state\": \"%s\", \"id\": \"%s\", \"size\": %zu, \"chunks\": %d, \"format\": \"%s\", \"width\": %d, \"height\": %d, \"ts\": %" PRId64 " }",
-                   safe_state, safe_id, size, chunks, safe_format, safe_width, safe_height, ts_s);
+                   "{ \"state\": \"%s\", \"id\": \"%s\", \"size\": %zu, \"chunks\": %d, \"format\": \"%s\", \"width\": %d, \"height\": %d, \"ts\": \"%s\" }",
+                   safe_state, safe_id, size, chunks, safe_format, safe_width, safe_height, ts_iso);
 
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build camera telemetry JSON");
@@ -938,6 +1308,38 @@ int mqtt_get_pump_max_seconds(void) {
 
 const char *mqtt_get_button_mode(void) {
     return button_mode_to_string(app_config.button_mode);
+}
+
+int mqtt_get_soil_min_threshold(void) {
+    return app_config.soil_min_threshold;
+}
+
+int mqtt_get_soil_max_threshold(void) {
+    return app_config.soil_max_threshold;
+}
+
+int mqtt_get_water_min_threshold(void) {
+    return app_config.water_min_threshold;
+}
+
+int mqtt_get_water_max_threshold(void) {
+    return app_config.water_max_threshold;
+}
+
+int mqtt_get_soil_dry_raw(void) {
+    return app_config.soil_dry_raw;
+}
+
+int mqtt_get_soil_wet_raw(void) {
+    return app_config.soil_wet_raw;
+}
+
+int mqtt_get_water_min_raw(void) {
+    return app_config.water_min_raw;
+}
+
+int mqtt_get_water_max_raw(void) {
+    return app_config.water_max_raw;
 }
 
 const char *mqtt_get_device_id(void) {

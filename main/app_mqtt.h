@@ -61,6 +61,14 @@ int mqtt_get_humidity_offset(void);
 int mqtt_get_light_threshold(void);
 int mqtt_get_pump_max_seconds(void);
 const char *mqtt_get_button_mode(void);
+int mqtt_get_soil_min_threshold(void);
+int mqtt_get_soil_max_threshold(void);
+int mqtt_get_water_min_threshold(void);
+int mqtt_get_water_max_threshold(void);
+int mqtt_get_soil_dry_raw(void);
+int mqtt_get_soil_wet_raw(void);
+int mqtt_get_water_min_raw(void);
+int mqtt_get_water_max_raw(void);
 const char *mqtt_get_device_id(void);
 const char *mqtt_get_user_hash(void);
 
