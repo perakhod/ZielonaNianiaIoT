@@ -62,6 +62,9 @@ static esp_netif_t *s_wifi_netif = NULL;
 
 #if !APP_CAMERA_ONLY
 static volatile bool button_pressed = false;
+static volatile uint32_t button_isr_count = 0;
+static uint32_t button_handled_count = 0;
+static int64_t button_last_handled_us = 0;
 static bool pump_on = false;
 static bool sht3x_ready = false;
 static bool bh1750_ready = false;
@@ -138,13 +141,11 @@ static void beep(uint32_t freq, uint32_t ms)
     ledc_update_duty(BUZZER_MODE, BUZZER_CH);
 }
 
-static void capture_button_snapshot(void)
+static void start_button_ble_pairing(void)
 {
-    char request_id[32];
-    int64_t ts_us = esp_timer_get_time();
-    snprintf(request_id, sizeof(request_id), "btn_%lld", (long long)ts_us);
-    ESP_LOGI("APP", "Button snapshot");
-    app_camera_snapshot(request_id);
+    ESP_LOGI("APP", "Button -> start BLE config");
+    s_stop_ble_on_got_ip = false;
+    ble_config_start();
 }
 
 static void mqtt_buzzer_cb(const char *mode, int duration_ms)
@@ -169,6 +170,7 @@ static void IRAM_ATTR button_isr(void *arg)
 {
     (void)arg;
     button_pressed = true;
+    button_isr_count++;
 }
 
 static void gpio_init_all(void)
@@ -179,12 +181,14 @@ static void gpio_init_all(void)
     gpio_config_t btn = {
         .pin_bit_mask = 1ULL << BUTTON_GPIO,
         .mode         = GPIO_MODE_INPUT,
-        .pull_up_en   = GPIO_PULLUP_ENABLE,
+        .pull_up_en   = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_ENABLE,
         .intr_type    = GPIO_INTR_NEGEDGE,
     };
     ESP_ERROR_CHECK(gpio_config(&btn));
     ESP_ERROR_CHECK(gpio_install_isr_service(0));
     ESP_ERROR_CHECK(gpio_isr_handler_add(BUTTON_GPIO, button_isr, NULL));
+    ESP_LOGI(SUMMARY_TAG, "Button GPIO=%d (pull-up, negedge)", BUTTON_GPIO);
 }
 #endif
 
@@ -705,7 +709,21 @@ void app_main(void)
 
         if (button_pressed) {
             button_pressed = false;
-            capture_button_snapshot();
+            button_handled_count++;
+            int64_t now_us = esp_timer_get_time();
+            int64_t delta_ms = button_last_handled_us == 0 ? -1
+                : (now_us - button_last_handled_us) / 1000;
+            button_last_handled_us = now_us;
+            int level = gpio_get_level(BUTTON_GPIO);
+            ESP_LOGI(SUMMARY_TAG,
+                     "Button event: handled=%u isr=%u level=%d delta_ms=%lld",
+                     (unsigned)button_handled_count,
+                     (unsigned)button_isr_count,
+                     level,
+                     (long long)delta_ms);
+            if (level == 0) {
+                start_button_ble_pairing();
+            }
             if (!auto_watering && water_ok) {
                 pump_set(true);
                 beep(2500, 80);

@@ -9,7 +9,7 @@
 2. Zainstaluj zależności: `pip install -r requirements.txt`
 3. Ustaw zmienne środowiskowe (opcjonalnie):
    - `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASS`, `DEVICE_TOKEN`
-   - `FIREBASE_CREDENTIALS`, `FIREBASE_DB_URL`
+   - `FIREBASE_CREDENTIALS`, `FIREBASE_STORAGE_BUCKET`
 4. Uruchom: `python app.py`
 
 ## Client (opcjonalnie, debug)

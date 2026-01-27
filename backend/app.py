@@ -5,6 +5,7 @@ from typing import Any, Dict
 
 # Dodano: redirect, url_for, flash do obsługi formularzy
 from flask import Flask, jsonify, request, render_template, send_from_directory, redirect, url_for, flash
+from werkzeug.utils import secure_filename
 
 from camera_handler import handle_camera_chunk, handle_camera_meta
 from config import get_settings
@@ -29,20 +30,6 @@ class DummyUser:
 def inject_user():
     return dict(current_user=DummyUser())
 
-# --- DANE TESTOWE (Żeby dashboard nie był pusty) ---
-DUMMY_DEVICES = [
-    {
-        'id': 'test_device_1', 
-        'name': 'Moja Paprotka', 
-        'config': {'soil_min': 30, 'pump_duration': 3, 'photo_hour': 12, 'water_min_alert': 10}
-    },
-    {
-        'id': 'test_device_2', 
-        'name': 'Storczyk', 
-        'config': {'soil_min': 50, 'pump_duration': 5, 'photo_hour': 14, 'water_min_alert': 20}
-    }
-]
-
 # --- OBSŁUGA MQTT (Bez zmian) ---
 firebase_client = FirebaseClient(settings)
 mqtt_client_ref: Any = None
@@ -66,6 +53,16 @@ def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
 
 socketio = create_socketio(app, settings.socketio_cors_origins, _command_sender)
 
+def _start_flush_timer(interval_seconds: int = 300) -> None:
+    def loop() -> None:
+        while True:
+            time.sleep(interval_seconds)
+            firebase_client.flush_messages()
+
+    thread = threading.Thread(target=loop, daemon=True)
+    thread.start()
+
+
 def handle_mqtt_message(topic: str, payload: str) -> None:
     message = build_message(topic, payload)
     device_id = message.get("device_id")
@@ -75,7 +72,7 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
     if device_id:
         socketio.emit("device_message", message, room=device_id)
 
-    # firebase_client.push_message(message) # Opcjonalnie wyłączone dla testów UI
+    firebase_client.buffer_message(message)
 
     parsed = message.get("parsed")
     category = message.get("category")
@@ -110,8 +107,8 @@ def register():
 
 @app.route('/dashboard')
 def dashboard_page():
-    # Przekazujemy listę testowych urządzeń i usera
-    return render_template('dashboard.html', devices=DUMMY_DEVICES, user=DummyUser())
+    devices = firebase_client.list_devices_for_owner(DummyUser.id)
+    return render_template('dashboard.html', devices=devices, user=DummyUser())
 
 @app.route('/captures/<path:filename>')
 def serve_capture(filename):
@@ -185,6 +182,61 @@ def http_send_command(device_id: str):
     return jsonify({"ok": ok, "device_id": device_id})
 
 
+@app.route("/upload", methods=["POST"])
+def upload_file():
+    if "file" not in request.files:
+        return jsonify({"ok": False, "error": "file_missing"}), 400
+    file = request.files["file"]
+    if not file or not file.filename:
+        return jsonify({"ok": False, "error": "empty_filename"}), 400
+    filename = secure_filename(file.filename)
+    if not filename:
+        return jsonify({"ok": False, "error": "invalid_filename"}), 400
+
+    device_id = request.form.get("device_id")
+    owner_id = request.form.get("owner_id") or request.form.get("user_id")
+
+    file.stream.seek(0)
+    payload = firebase_client.upload_file(
+        file.stream,
+        filename,
+        file.mimetype,
+        device_id,
+        owner_id,
+    )
+    if not payload:
+        return jsonify({"ok": False, "error": "upload_failed"}), 500
+    return jsonify({"ok": True, "url": payload.get("url"), "path": payload.get("path")})
+
+
+@app.route("/api/claim-device", methods=["POST"])
+def claim_device():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "invalid_payload"}), 400
+    device_id = payload.get("device_id")
+    mac = payload.get("mac")
+    owner_id = payload.get("owner_id") or payload.get("user_id")
+    if not device_id or not mac or not owner_id:
+        return jsonify({"ok": False, "error": "missing_fields"}), 400
+
+    result = firebase_client.claim_device(device_id, mac, owner_id)
+    if not result.get("ok"):
+        error = result.get("error") or "claim_failed"
+        status = 400
+        if error == "device_not_found":
+            status = 404
+        elif error == "mac_mismatch":
+            status = 403
+        elif error == "firebase_not_ready":
+            status = 503
+        elif error == "write_failed":
+            status = 500
+        return jsonify({"ok": False, "error": error}), status
+    return jsonify(result)
+
+
 if __name__ == "__main__":
     mqtt_client_ref = start_mqtt(settings, handle_mqtt_message)
+    _start_flush_timer()
     socketio.run(app, host=settings.server_host, port=settings.server_port, debug=settings.debug)

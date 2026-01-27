@@ -43,7 +43,7 @@ class Settings:
     device_token: str
 
     firebase_credentials: str
-    firebase_db_url: str
+    firebase_storage_bucket: str
 
     socketio_cors_origins: str
     server_host: str
@@ -67,7 +67,7 @@ def get_settings() -> Settings:
         mqtt_pass=os.getenv("MQTT_PASS", "iot2026"),
         device_token=os.getenv("DEVICE_TOKEN", "cdcf7c4a217ddcbf25f962343196d5cb"),
         firebase_credentials=os.getenv("FIREBASE_CREDENTIALS", "firebase-service-account.json"),
-        firebase_db_url=os.getenv("FIREBASE_DB_URL", ""),
+        firebase_storage_bucket=os.getenv("FIREBASE_STORAGE_BUCKET", ""),
         socketio_cors_origins=os.getenv("SOCKETIO_CORS_ORIGINS", "*"),
         server_host=os.getenv("SERVER_HOST", "0.0.0.0"),
         server_port=_env_int("SERVER_PORT", 5000),
