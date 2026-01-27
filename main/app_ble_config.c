@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
@@ -20,11 +21,7 @@ static const char *TAG = "BLE_CFG";
 // Visible name in BLE scanner apps (nRF Connect, etc.)
 #define DEVICE_NAME "Zielona Niania"
 
-// Human-friendly naming:
-// nRF Connect shows UUIDs for custom services/characteristics.
-// To make them readable for a non-technical user we also add
-// the standard "Characteristic User Description" descriptor (0x2901)
-// with a plain-language label for each characteristic.
+// Custom UUIDs (scanner apps will still show "Unknown", but we add 0x2901 user descriptions)
 #define WIFI_SETUP_SERVICE_UUID        0xFFF0
 #define WIFI_SSID_CHAR_UUID            0xFFF1
 #define WIFI_PASSWORD_CHAR_UUID        0xFFF2
@@ -57,13 +54,18 @@ static bool          s_adv_configured = false;
 static bool          s_connected = false;
 static uint16_t      s_conn_id = 0;
 static esp_bd_addr_t s_peer_bda = {0};
-static bool          s_forced_disconnect = false;
-static bool          s_any_write_received = false;
+
+static bool          s_forced_disconnect_timeout = false; // disconnect initiated by inactivity timer
+
+// "Complete input" state: must write SSID + PASS + then APPLY
+static bool          s_ssid_written = false;
+static bool          s_pass_written = false;
 
 static uint16_t      s_handle_table[IDX_NB];
 static esp_gatt_if_t s_gatts_if = ESP_GATT_IF_NONE;
+
 static TimerHandle_t s_wait_timer = NULL; // waiting for a connection
-static TimerHandle_t s_data_timer = NULL; // waiting for user writes while connected
+static TimerHandle_t s_data_timer = NULL; // waiting for complete input while connected
 
 static app_wifi_config_t s_pending = {0};
 
@@ -78,10 +80,13 @@ static const uint16_t uuid_char_decl      = ESP_GATT_UUID_CHAR_DECLARE;
 // Standard BLE descriptor: Characteristic User Description
 static const uint16_t uuid_char_user_desc = 0x2901;
 
-static const uint8_t prop_rw = ESP_GATT_CHAR_PROP_BIT_READ | ESP_GATT_CHAR_PROP_BIT_WRITE;
-static const uint8_t prop_w  = ESP_GATT_CHAR_PROP_BIT_WRITE;
+// SSID is READ+WRITE (optional, convenient for debugging)
+// PASS is WRITE-only
+// APPLY is WRITE-only
+static const uint8_t prop_ssid_rw = ESP_GATT_CHAR_PROP_BIT_READ | ESP_GATT_CHAR_PROP_BIT_WRITE;
+static const uint8_t prop_w       = ESP_GATT_CHAR_PROP_BIT_WRITE;
 
-// Plain-language labels shown in scanner apps via descriptor 0x2901
+// Plain-language labels shown via descriptor 0x2901
 static const uint8_t ssid_desc[]  = "Wi-Fi network name (SSID)";
 static const uint8_t pass_desc[]  = "Wi-Fi password (write only)";
 static const uint8_t apply_desc[] = "Apply / save Wi-Fi settings";
@@ -100,18 +105,18 @@ static const esp_gatts_attr_db_t gatt_db[IDX_NB] = {
     [IDX_CHAR_SSID_DECL] = {
         { ESP_GATT_AUTO_RSP },
         { ESP_UUID_LEN_16, (uint8_t *)&uuid_char_decl,
-          ESP_GATT_PERM_READ, sizeof(uint8_t), sizeof(uint8_t), (uint8_t *)&prop_rw }
+          ESP_GATT_PERM_READ, sizeof(uint8_t), sizeof(uint8_t), (uint8_t *)&prop_ssid_rw }
     },
     [IDX_CHAR_SSID_VAL] = {
         { ESP_GATT_AUTO_RSP },
         { ESP_UUID_LEN_16, (uint8_t *)&uuid_ssid,
           ESP_GATT_PERM_READ | ESP_GATT_PERM_WRITE, sizeof(ssid_val), 0, ssid_val }
     },
-
     [IDX_CHAR_SSID_DESC] = {
         { ESP_GATT_AUTO_RSP },
         { ESP_UUID_LEN_16, (uint8_t *)&uuid_char_user_desc,
-          ESP_GATT_PERM_READ, sizeof(ssid_desc) - 1, sizeof(ssid_desc) - 1, (uint8_t *)ssid_desc }
+          ESP_GATT_PERM_READ,
+          sizeof(ssid_desc) - 1, sizeof(ssid_desc) - 1, (uint8_t *)ssid_desc }
     },
 
     [IDX_CHAR_PASS_DECL] = {
@@ -124,11 +129,11 @@ static const esp_gatts_attr_db_t gatt_db[IDX_NB] = {
         { ESP_UUID_LEN_16, (uint8_t *)&uuid_pass,
           ESP_GATT_PERM_WRITE, sizeof(pass_val), 0, pass_val }
     },
-
     [IDX_CHAR_PASS_DESC] = {
         { ESP_GATT_AUTO_RSP },
         { ESP_UUID_LEN_16, (uint8_t *)&uuid_char_user_desc,
-          ESP_GATT_PERM_READ, sizeof(pass_desc) - 1, sizeof(pass_desc) - 1, (uint8_t *)pass_desc }
+          ESP_GATT_PERM_READ,
+          sizeof(pass_desc) - 1, sizeof(pass_desc) - 1, (uint8_t *)pass_desc }
     },
 
     [IDX_CHAR_APPLY_DECL] = {
@@ -141,11 +146,11 @@ static const esp_gatts_attr_db_t gatt_db[IDX_NB] = {
         { ESP_UUID_LEN_16, (uint8_t *)&uuid_apply,
           ESP_GATT_PERM_WRITE, sizeof(apply_val), sizeof(apply_val), apply_val }
     },
-
     [IDX_CHAR_APPLY_DESC] = {
         { ESP_GATT_AUTO_RSP },
         { ESP_UUID_LEN_16, (uint8_t *)&uuid_char_user_desc,
-          ESP_GATT_PERM_READ, sizeof(apply_desc) - 1, sizeof(apply_desc) - 1, (uint8_t *)apply_desc }
+          ESP_GATT_PERM_READ,
+          sizeof(apply_desc) - 1, sizeof(apply_desc) - 1, (uint8_t *)apply_desc }
     },
 };
 
@@ -159,11 +164,20 @@ static esp_ble_adv_params_t adv_params = {
 };
 
 static esp_ble_adv_data_t adv_data = {
-    .set_scan_rsp  = false,
-    .include_name  = true,
+    .set_scan_rsp    = false,
+    .include_name    = true,
     .include_txpower = false,
-    .flag = ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT,
+    .flag            = ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT,
 };
+
+static const char *disc_reason_str(uint8_t reason, bool timeout_forced)
+{
+    if (timeout_forced) return "timeout (no complete input)";
+    if (reason == 0x13) return "user pressed Disconnect";
+    if (reason == 0x16) return "device/local host terminated";
+    if (reason == 0x08) return "link supervision timeout";
+    return "other";
+}
 
 static void start_adv_if_ready(void)
 {
@@ -182,7 +196,7 @@ static void wait_timeout_cb(TimerHandle_t t)
     (void)t;
     if (!s_ble_running) return;
     if (s_connected) return;
-    ESP_LOGI(TAG, "No connection within timeout -> BLE OFF");
+    ESP_LOGI(TAG, "TIMER: wait-connection timeout -> BLE OFF");
     ble_config_stop();
 }
 
@@ -192,9 +206,9 @@ static void data_timeout_cb(TimerHandle_t t)
     if (!s_ble_running) return;
     if (!s_connected) return;
 
-    // Connected, but the user did not write anything in time.
-    ESP_LOGI(TAG, "No data written within timeout -> disconnect");
-    s_forced_disconnect = true;
+    // Connected, but the user did not complete SSID+PASS+APPLY in time.
+    ESP_LOGI(TAG, "TIMER: wait-input timeout -> disconnect");
+    s_forced_disconnect_timeout = true;
     esp_ble_gatts_close(s_gatts_if, s_conn_id);
 }
 
@@ -202,34 +216,34 @@ static void start_wait_window(void)
 {
     if (!s_ble_running) return;
 
-    // (Re)start 5-minute "wait for connection" window
     if (!s_wait_timer) {
         s_wait_timer = xTimerCreate("ble_wait",
-                                   pdMS_TO_TICKS(BLE_CONFIG_TIMEOUT_MS),
-                                   pdFALSE, NULL, wait_timeout_cb);
+                                    pdMS_TO_TICKS(BLE_CONFIG_TIMEOUT_MS),
+                                    pdFALSE, NULL, wait_timeout_cb);
     }
     if (s_wait_timer) {
         xTimerStop(s_wait_timer, 0);
         xTimerStart(s_wait_timer, 0);
+        ESP_LOGI(TAG, "TIMER: wait-connection started (%d ms)", BLE_CONFIG_TIMEOUT_MS);
     }
 
     start_adv_if_ready();
 }
 
-static void start_data_window(void)
+static void start_data_window_once(void)
 {
     if (!s_ble_running) return;
     if (!s_connected) return;
 
-    // (Re)start 5-minute "wait for user writes" window
     if (!s_data_timer) {
         s_data_timer = xTimerCreate("ble_data",
-                                   pdMS_TO_TICKS(BLE_CONFIG_TIMEOUT_MS),
-                                   pdFALSE, NULL, data_timeout_cb);
+                                    pdMS_TO_TICKS(BLE_CONFIG_TIMEOUT_MS),
+                                    pdFALSE, NULL, data_timeout_cb);
     }
     if (s_data_timer) {
         xTimerStop(s_data_timer, 0);
         xTimerStart(s_data_timer, 0);
+        ESP_LOGI(TAG, "TIMER: wait-input started (%d ms)", BLE_CONFIG_TIMEOUT_MS);
     }
 }
 
@@ -264,30 +278,32 @@ static void handle_write(esp_ble_gatts_cb_param_t *param)
     uint16_t len = param->write.len;
     const uint8_t *val = param->write.value;
 
-    // Any write counts as activity; reset the post-connect timer.
-    s_any_write_received = true;
-    start_data_window();
-
     if (handle == s_handle_table[IDX_CHAR_SSID_VAL]) {
         size_t n = (len > APP_CONFIG_MAX_SSID_LEN) ? APP_CONFIG_MAX_SSID_LEN : len;
         memset(s_pending.ssid, 0, sizeof(s_pending.ssid));
         memcpy(s_pending.ssid, val, n);
-        ESP_LOGI(TAG, "SSID set: \"%s\"", s_pending.ssid);
+        s_ssid_written = true;
+        ESP_LOGI(TAG, "SSID written");
 
     } else if (handle == s_handle_table[IDX_CHAR_PASS_VAL]) {
         size_t n = (len > APP_CONFIG_MAX_PASS_LEN) ? APP_CONFIG_MAX_PASS_LEN : len;
         memset(s_pending.pass, 0, sizeof(s_pending.pass));
         memcpy(s_pending.pass, val, n);
-        ESP_LOGI(TAG, "PASS set (len=%d)", (int)strlen(s_pending.pass));
+        s_pass_written = true;
+        ESP_LOGI(TAG, "PASS written (len=%u)", (unsigned)len);
 
     } else if (handle == s_handle_table[IDX_CHAR_APPLY_VAL]) {
-
+        // "Complete input" requires SSID and PASS writes before APPLY
+        if (!s_ssid_written || !s_pass_written) {
+            ESP_LOGW(TAG, "APPLY ignored: need SSID+PASS before APPLY");
+            return;
+        }
         if (s_pending.ssid[0] == '\0') {
             ESP_LOGW(TAG, "APPLY ignored: SSID empty");
             return;
         }
 
-        ESP_LOGI(TAG, "APPLY received");
+        ESP_LOGI(TAG, "APPLY received -> credentials accepted -> BLE OFF");
         app_on_new_wifi_credentials(s_pending.ssid, s_pending.pass);
 
         // Security: after credentials are applied, stop BLE completely.
@@ -321,33 +337,33 @@ static void gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble
             s_connected = true;
             s_conn_id = param->connect.conn_id;
             memcpy(s_peer_bda, param->connect.remote_bda, sizeof(s_peer_bda));
-            s_any_write_received = false;
 
-            // Stop "wait for connection" timer and start "wait for user writes" timer.
+            s_forced_disconnect_timeout = false;
+            s_ssid_written = false;
+            s_pass_written = false;
+            memset(&s_pending, 0, sizeof(s_pending));
+
+            ESP_LOGI(TAG, "Device connected: %02X:%02X:%02X:%02X:%02X:%02X",
+                     s_peer_bda[0], s_peer_bda[1], s_peer_bda[2],
+                     s_peer_bda[3], s_peer_bda[4], s_peer_bda[5]);
+
             if (s_wait_timer) xTimerStop(s_wait_timer, 0);
-            start_data_window();
+            start_data_window_once();
             break;
 
         case ESP_GATTS_DISCONNECT_EVT: {
             uint8_t reason = param->disconnect.reason;
-            ESP_LOGI(TAG, "Disconnected (reason=0x%02X)", reason);
+
+            ESP_LOGI(TAG, "Disconnected (reason=0x%02X) -> %s",
+                     reason, disc_reason_str(reason, s_forced_disconnect_timeout));
 
             s_connected = false;
             if (s_data_timer) xTimerStop(s_data_timer, 0);
 
-            if (!s_ble_running) break;
+            // Requirement: after ANY disconnect (user or timeout), BLE must be turned OFF.
+            ble_config_stop();
 
-            // If client pressed "Disconnect" (typical HCI reason: 0x13), disable BLE completely.
-            if (reason == 0x13) {
-                ble_config_stop();
-                break;
-            }
-
-            // If we forced a disconnect due to inactivity, or the link dropped,
-            // go back to advertising and start a fresh 5-minute wait window.
-            s_forced_disconnect = false;
-            s_any_write_received = false;
-            start_wait_window();
+            s_forced_disconnect_timeout = false;
             break;
         }
 
@@ -381,7 +397,8 @@ void ble_config_start(void)
 {
     if (s_ble_running) {
         if (s_connected) {
-            start_data_window();
+            // keep current session timer running; do not restart here
+            ESP_LOGI(TAG, "BLE config already ON (connected)");
         } else {
             start_wait_window();
         }
@@ -392,14 +409,15 @@ void ble_config_start(void)
 
     memset(&s_pending, 0, sizeof(s_pending));
     s_connected = false;
-    s_forced_disconnect = false;
-    s_any_write_received = false;
+    s_forced_disconnect_timeout = false;
+    s_ssid_written = false;
+    s_pass_written = false;
 
     s_ble_running = true;
     app_led_set_ble_mode(true);
 
-    start_wait_window();
     ESP_LOGI(TAG, "BLE config ON (%d ms)", BLE_CONFIG_TIMEOUT_MS);
+    start_wait_window();
 }
 
 void ble_config_stop(void)
@@ -408,19 +426,28 @@ void ble_config_stop(void)
 
     s_ble_running = false;
 
-    if (s_wait_timer) xTimerStop(s_wait_timer, 0);
-    if (s_data_timer) xTimerStop(s_data_timer, 0);
+    if (s_wait_timer) {
+        xTimerStop(s_wait_timer, 0);
+        ESP_LOGI(TAG, "TIMER: wait-connection stopped");
+    }
+    if (s_data_timer) {
+        xTimerStop(s_data_timer, 0);
+        ESP_LOGI(TAG, "TIMER: wait-input stopped");
+    }
 
-    // Stop advertising first, then drop connection (if any).
     esp_ble_gap_stop_advertising();
+
+    // Drop connection (if any). This may trigger DISCONNECT_EVT; guarded by s_ble_running.
     if (s_connected && s_gatts_if != ESP_GATT_IF_NONE) {
         esp_ble_gatts_close(s_gatts_if, s_conn_id);
     }
-    s_connected = false;
-    s_forced_disconnect = false;
-    s_any_write_received = false;
-    app_led_set_ble_mode(false);
 
+    s_connected = false;
+    s_forced_disconnect_timeout = false;
+    s_ssid_written = false;
+    s_pass_written = false;
+
+    app_led_set_ble_mode(false);
     ESP_LOGI(TAG, "BLE config OFF");
 }
 
