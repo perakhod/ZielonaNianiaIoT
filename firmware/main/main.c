@@ -33,6 +33,9 @@
 #include "app_sht3x.h"
 #include "bh1750.h"
 
+#include "app_config.h"
+#include "app_ble_config.h"
+
 // ====================== KONFIG ======================
 
 static const char *TAG = "MQTT";
@@ -50,6 +53,10 @@ static const char *SUMMARY_TAG = "APP";
 #define BUZZER_GPIO         21
 #endif
 
+#ifndef BOOT_BUTTON_GPIO
+#define BOOT_BUTTON_GPIO 0
+#endif
+
 // ====================== WIFI ======================
 
 static EventGroupHandle_t s_wifi_event_group;
@@ -58,13 +65,30 @@ static volatile bool wifi_connected = false;
 static bool sntp_started = false;
 static esp_netif_t *s_wifi_netif = NULL;
 
+// BLE Wi-Fi provisioning
+static volatile bool s_wifi_has_creds = false;
+static volatile bool s_stop_ble_on_got_ip = false;
+
+typedef enum {
+    LED_MODE_WIFI = 0,
+    LED_MODE_BLE_CONFIG
+} led_mode_t;
+
+static volatile led_mode_t s_led_mode = LED_MODE_WIFI;
+
+// Called from BLE module
+void app_led_set_ble_mode(bool ble_on)
+{
+    s_led_mode = ble_on ? LED_MODE_BLE_CONFIG : LED_MODE_WIFI;
+}
+
+void app_on_new_wifi_credentials(const char *ssid, const char *pass);
+
 // ====================== STANY ======================
 
 #if !APP_CAMERA_ONLY
 static volatile bool button_pressed = false;
-static volatile uint32_t button_isr_count = 0;
-static uint32_t button_handled_count = 0;
-static int64_t button_last_handled_us = 0;
+static volatile uint32_t s_button_isr_count = 0;
 static bool pump_on = false;
 static bool sht3x_ready = false;
 static bool bh1750_ready = false;
@@ -169,6 +193,7 @@ static void mqtt_buzzer_cb(const char *mode, int duration_ms)
 static void IRAM_ATTR button_isr(void *arg)
 {
     (void)arg;
+    s_button_isr_count++;
     button_pressed = true;
     button_isr_count++;
 }
@@ -183,12 +208,13 @@ static void gpio_init_all(void)
         .mode         = GPIO_MODE_INPUT,
         .pull_up_en   = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_ENABLE,
-        .intr_type    = GPIO_INTR_NEGEDGE,
+        .intr_type    = GPIO_INTR_POSEDGE,
     };
     ESP_ERROR_CHECK(gpio_config(&btn));
     ESP_ERROR_CHECK(gpio_install_isr_service(0));
     ESP_ERROR_CHECK(gpio_isr_handler_add(BUTTON_GPIO, button_isr, NULL));
-    ESP_LOGI(SUMMARY_TAG, "Button GPIO=%d (pull-up, negedge)", BUTTON_GPIO);
+    ESP_LOGI(SUMMARY_TAG, "BUTTON init: gpio=%d pulldown=1 intr=posedge level=%d",
+             BUTTON_GPIO, gpio_get_level(BUTTON_GPIO));
 }
 #endif
 
@@ -338,8 +364,23 @@ static void led_task(void *arg)
     gpio_set_direction(LED_GPIO, GPIO_MODE_OUTPUT);
 
     while (1) {
-        gpio_set_level(LED_GPIO, !wifi_connected);
-        vTaskDelay(pdMS_TO_TICKS(300));
+        if (s_led_mode == LED_MODE_BLE_CONFIG) {
+            // BLE config mode: LED on steady
+            gpio_set_level(LED_GPIO, 1);
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+
+        // Wi-Fi mode: blink until IP; off after connected
+        if (!wifi_connected) {
+            gpio_set_level(LED_GPIO, 1);
+            vTaskDelay(pdMS_TO_TICKS(250));
+            gpio_set_level(LED_GPIO, 0);
+            vTaskDelay(pdMS_TO_TICKS(250));
+        } else {
+            gpio_set_level(LED_GPIO, 0);
+            vTaskDelay(pdMS_TO_TICKS(500));
+        }
     }
 }
 #endif
@@ -351,15 +392,25 @@ static void wifi_event_handler(void *arg, esp_event_base_t base,
     (void)data;
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        if (s_wifi_has_creds) {
+            esp_wifi_connect();
+        }
     }
     else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_connected = false;
-        esp_wifi_connect();
+        if (s_wifi_has_creds) {
+            esp_wifi_connect();
+        }
     }
     else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         wifi_connected = true;
         xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+
+        // If BLE provisioning asked to stop after successful reconnect
+        if (s_stop_ble_on_got_ip && ble_config_is_running()) {
+            ble_config_stop();
+            s_stop_ble_on_got_ip = false;
+        }
         if (s_wifi_netif) {
             esp_netif_dns_info_t dns = {0};
             if (esp_netif_get_dns_info(s_wifi_netif, ESP_NETIF_DNS_MAIN, &dns) == ESP_OK) {
@@ -569,6 +620,99 @@ static void time_sync_wait(void)
     }
 }
 
+static void wifi_apply_config_and_connect(const char *ssid, const char *pass)
+{
+    if (!ssid || ssid[0] == '\0') {
+        ESP_LOGW(TAG, "WIFI: empty SSID, not connecting");
+        s_wifi_has_creds = false;
+        return;
+    }
+
+    wifi_config_t wifi_config = {0};
+    strlcpy((char *)wifi_config.sta.ssid, ssid, sizeof(wifi_config.sta.ssid));
+    if (pass) {
+        strlcpy((char *)wifi_config.sta.password, pass, sizeof(wifi_config.sta.password));
+    }
+
+    ESP_LOGI(TAG, "WIFI: Applying SSID=%s", ssid);
+
+    s_wifi_has_creds = true;
+    wifi_connected = false;
+    xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+
+    esp_wifi_disconnect();
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
+
+    esp_err_t err = esp_wifi_connect();
+    if (err == ESP_ERR_WIFI_CONN) {
+        ESP_LOGW(TAG, "esp_wifi_connect: already connecting, ignore");
+    } else {
+        ESP_ERROR_CHECK(err);
+    }
+}
+
+// Called from BLE module after APPLY
+void app_on_new_wifi_credentials(const char *ssid, const char *pass)
+{
+    app_wifi_config_t cfg = {0};
+    strlcpy(cfg.ssid, ssid ? ssid : "", sizeof(cfg.ssid));
+    strlcpy(cfg.pass, pass ? pass : "", sizeof(cfg.pass));
+    cfg.valid = (cfg.ssid[0] != '\0');
+
+    if (!cfg.valid) {
+        ESP_LOGW(TAG, "BLE APPLY ignored: empty SSID");
+        return;
+    }
+
+    esp_err_t err = app_config_save_wifi(&cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Save WiFi from BLE failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    // Stop BLE immediately after we successfully reconnect (GOT_IP)
+    s_stop_ble_on_got_ip = true;
+
+    wifi_apply_config_and_connect(cfg.ssid, cfg.pass);
+}
+
+// BLE starts only after holding BOOT for 2 seconds
+static void button_monitor_task(void *arg)
+{
+    (void)arg;
+
+    gpio_reset_pin(BOOT_BUTTON_GPIO);
+    gpio_set_direction(BOOT_BUTTON_GPIO, GPIO_MODE_INPUT);
+    gpio_pullup_en(BOOT_BUTTON_GPIO);
+
+    const TickType_t check_delay = pdMS_TO_TICKS(50);
+    const TickType_t hold_ticks  = pdMS_TO_TICKS(2000);
+
+    bool was_pressed = false;
+    TickType_t press_start = 0;
+
+    while (1) {
+        bool pressed = (gpio_get_level(BOOT_BUTTON_GPIO) == 0);
+
+        if (pressed && !was_pressed) {
+            was_pressed = true;
+            press_start = xTaskGetTickCount();
+        } else if (!pressed && was_pressed) {
+            TickType_t dt = xTaskGetTickCount() - press_start;
+
+            if (dt >= hold_ticks) {
+                ESP_LOGI(TAG, "BOOT hold -> start BLE config");
+                s_stop_ble_on_got_ip = false;
+                ble_config_start();
+            }
+
+            was_pressed = false;
+        }
+
+        vTaskDelay(check_delay);
+    }
+}
+
 static void wifi_init(void)
 {
     s_wifi_event_group = xEventGroupCreate();
@@ -583,26 +727,35 @@ static void wifi_init(void)
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
-    wifi_config_t wifi_config = {
-        .sta = {
-            .ssid = CONFIG_APP_WIFI_SSID,
-            .password = CONFIG_APP_WIFI_PASSWORD,
-        },
-    };
-
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
+
+    // Prefer stored Wi-Fi creds (set via BLE). Fallback to menuconfig.
+    app_wifi_config_t wifi_cfg;
+    esp_err_t err = app_config_load_wifi(&wifi_cfg);
+    bool creds_ok = (err == ESP_OK && wifi_cfg.valid);
+
+    if (creds_ok) {
+        ESP_LOGI(TAG, "Stored WiFi creds found -> connect");
+        wifi_apply_config_and_connect(wifi_cfg.ssid, wifi_cfg.pass);
+    } else {
+        ESP_LOGW(TAG, "No WiFi creds in NVS -> waiting for BLE provisioning");
+        s_stop_ble_on_got_ip = false;
+        ble_config_start();
+    }
 }
 
 // ====================== MAIN ======================
 
 void app_main(void)
 {
-    ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(app_config_init_nvs());
 
 #if !APP_CAMERA_ONLY
     xTaskCreate(led_task, "led_task", 2048, NULL, 5, NULL);
+
+    // BLE provisioning: long-hold BOOT button
+    xTaskCreate(button_monitor_task, "button_monitor_task", 2048, NULL, 5, NULL);
 
     gpio_init_all();
     buzzer_init();
@@ -620,6 +773,11 @@ void app_main(void)
     if (bh1750_err != ESP_OK) {
         ESP_LOGW(TAG, "BH1750 init skipped: %s", esp_err_to_name(bh1750_err));
     }
+#endif
+
+#if APP_CAMERA_ONLY
+    // Even in camera-only build, allow BLE provisioning
+    xTaskCreate(button_monitor_task, "button_monitor_task", 2048, NULL, 5, NULL);
 #endif
     esp_err_t cam_err = app_camera_init();
     if (cam_err != ESP_OK) {
@@ -709,21 +867,10 @@ void app_main(void)
 
         if (button_pressed) {
             button_pressed = false;
-            button_handled_count++;
-            int64_t now_us = esp_timer_get_time();
-            int64_t delta_ms = button_last_handled_us == 0 ? -1
-                : (now_us - button_last_handled_us) / 1000;
-            button_last_handled_us = now_us;
-            int level = gpio_get_level(BUTTON_GPIO);
-            ESP_LOGI(SUMMARY_TAG,
-                     "Button event: handled=%u isr=%u level=%d delta_ms=%lld",
-                     (unsigned)button_handled_count,
-                     (unsigned)button_isr_count,
-                     level,
-                     (long long)delta_ms);
-            if (level == 0) {
-                start_button_ble_pairing();
-            }
+            uint32_t isr_count = s_button_isr_count;
+            ESP_LOGI(SUMMARY_TAG, "BUTTON press detected: isr_cnt=%u level=%d",
+                     (unsigned)isr_count, gpio_get_level(BUTTON_GPIO));
+            start_button_ble_pairing();
             if (!auto_watering && water_ok) {
                 pump_set(true);
                 beep(2500, 80);
