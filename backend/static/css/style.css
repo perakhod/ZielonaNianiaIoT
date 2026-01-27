@@ -1,0 +1,111 @@
+:root {
+    --color-green-main: #4CAF50;
+    --color-green-dark: #388E3C;
+    --color-green-light: #e8f5e9;
+    --color-pink-main: #FF69B4;
+    --color-pink-dark: #C2185B;
+    --color-pink-light: #FCE4EC;
+    --color-blue: #2196F3;
+    --font-fredoka: 'Fredoka', cursive;
+    --font-nunito: 'Nunito', sans-serif;
+}
+
+body {
+    font-family: var(--font-nunito);
+    background-color: #f4f7f6;
+    color: #333;
+    /* Safe area dla iPhone'ów z notchem */
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Typografia */
+.font-fredoka { font-family: var(--font-fredoka); }
+.font-nunito { font-family: var(--font-nunito); }
+
+/* Kolory i Tła */
+.bg-pastel { background-color: #f0f7f4; }
+.bg-green-light { background-color: var(--color-green-light); }
+.bg-pink-light { background-color: var(--color-pink-light); }
+.text-green { color: var(--color-green-main); }
+.text-pink { color: var(--color-pink-main); }
+.text-pink-dark { color: var(--color-pink-dark); }
+.text-blue { color: var(--color-blue); }
+
+.bg-green-gradient { 
+    background: linear-gradient(135deg, var(--color-green-main), var(--color-green-dark)); 
+    color: white; 
+}
+.bg-pink-gradient { 
+    background: linear-gradient(135deg, #FF80AB, #F50057); 
+    color: white; 
+}
+
+/* Karty i Cienie */
+.shadow-soft { box-shadow: 0 8px 20px rgba(0,0,0,0.06); }
+.sensor-card { transition: transform 0.2s; background: white; }
+.sensor-card:hover { transform: translateY(-3px); }
+
+/* Inputy i Formularze */
+.form-control:focus, .form-select:focus {
+    box-shadow: 0 0 0 3px rgba(76, 175, 80, 0.2);
+    border-color: var(--color-green-main);
+}
+.custom-range::-webkit-slider-thumb {
+    background: var(--color-green-main);
+}
+
+/* Przyciski */
+.btn-green-gradient {
+    background: linear-gradient(135deg, var(--color-green-main), var(--color-green-dark));
+    color: white;
+    border: none;
+    transition: transform 0.2s;
+}
+.btn-green-gradient:active { transform: scale(0.97); }
+
+.btn-pink-gradient {
+    background: linear-gradient(135deg, #FF80AB, #F50057);
+    color: white;
+    border: none;
+    transition: transform 0.2s;
+}
+.btn-pink-gradient:active { transform: scale(0.97); }
+
+.btn-outline-green {
+    border-color: var(--color-green-main);
+    color: var(--color-green-main);
+}
+.btn-outline-green:hover {
+    background-color: var(--color-green-main);
+    color: white;
+}
+
+/* Galeria i Obrazki */
+.object-fit-cover { object-fit: cover; }
+.zoom-effect { transition: transform 0.3s ease; }
+.gallery-card:hover .zoom-effect { transform: scale(1.05); }
+
+/* Animacje */
+@keyframes wobble {
+    0%, 100% { transform: rotate(0deg); }
+    25% { transform: rotate(-10deg); }
+    75% { transform: rotate(10deg); }
+}
+.wobble-hover:hover { animation: wobble 0.5s ease-in-out; }
+.wobble-animation { animation: wobble 2s infinite ease-in-out; }
+
+.animate-up {
+    animation: fadeInUp 0.5s ease-out;
+}
+@keyframes fadeInUp {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+/* Responsywność */
+.min-vh-70 { min-height: 70vh; }
+@media (max-width: 768px) {
+    .nav-pills { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 10px; }
+    .nav-pills .nav-link { white-space: nowrap; }
+}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Zaloguj się - Zielona Niania{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center align-items-center min-vh-70">
+    <div class="col-12 col-md-6 col-lg-4">
+        <div class="card shadow-lg border-0 rounded-5 overflow-hidden animate-up">
+            <div class="card-header bg-green-gradient text-white text-center py-5">
+                <i class="fas fa-leaf fa-4x mb-3 wobble-animation"></i>
+                <h2 class="font-fredoka m-0">Witaj Ponownie!</h2>
+                <p class="font-nunito opacity-75 mb-0">Zaloguj się, by doglądać roślin.</p>
+            </div>
+            <div class="card-body p-4 p-md-5 bg-white">
+                <form method="POST">
+                    <div class="mb-4">
+                        <label class="form-label font-nunito fw-bold text-muted small text-uppercase">Email</label>
+                        <input type="email" name="email" class="form-control bg-light border-0 rounded-pill py-3 px-4" placeholder="twoj@email.com" required>
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label font-nunito fw-bold text-muted small text-uppercase">Hasło</label>
+                        <input type="password" name="password" class="form-control bg-light border-0 rounded-pill py-3 px-4" placeholder="••••••••" required>
+                    </div>
+                    <div class="d-grid gap-3">
+                        <button type="submit" class="btn btn-green-gradient rounded-pill py-3 font-fredoka fs-5 shadow-sm">
+                            Wejdź do ogrodu <i class="fas fa-arrow-right ms-2"></i>
+                        </button>
+                    </div>
+                </form>
+                <div class="text-center mt-4">
+                    <p class="text-muted font-nunito">Nie masz jeszcze konta?</p>
+                    <a href="/register" class="btn btn-link text-pink fw-bold text-decoration-none font-fredoka">
+                        Załóż konto tutaj
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
