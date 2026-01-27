@@ -1,0 +1,5 @@
+paho-mqtt>=2.0.0
+flask>=2.3.0
+flask-socketio>=5.3.0
+firebase-admin>=6.4.0
+python-dotenv>=1.0.0

@@ -90,3 +90,5 @@ venv/
 .env
 *.egg-info/
 dist/
+backend/captures/
+backend/serviceAccountKey.json

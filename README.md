@@ -23,5 +23,5 @@ Przykładowa konfiguracja ACL i hasła: `docs/mosquitto.md`.
 1) Run `idf.py menuconfig` and set pins under `Device Configuration -> Camera Configuration`.
    The defaults are -1 and must be replaced with the pinout for your board.
 2) Enable PSRAM in menuconfig if the board supports it (recommended for VGA+).
-3) Flash and run. Use `pc_mqtt_client/client.py` and the `camera snapshot` command.
-   Images are reassembled and saved under `captures/<timestamp>_<request_id>.jpg`.
+3) Flash and run. Use `backend/tools/client.py` and the `camera snapshot` command.
+   Images are reassembled and saved under `backend/captures/<timestamp>_<request_id>.jpg`.
