@@ -16,13 +16,9 @@ typedef struct {
     bool valid;
 } app_wifi_config_t;
 
-
 esp_err_t app_config_init_nvs(void);
-
 esp_err_t app_config_load_wifi(app_wifi_config_t *out_cfg);
-
 esp_err_t app_config_save_wifi(const app_wifi_config_t *cfg);
-
 esp_err_t app_config_clear_wifi(void);
 
 #ifdef __cplusplus
