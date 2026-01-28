@@ -56,6 +56,14 @@ def _update_device_state(device_id: str, message: Dict[str, Any]) -> None:
         entry["last_seen"] = message.get("ts")
         entry["last_category"] = message.get("category")
 
+
+def _set_last_capture(device_id: str, filename: str) -> None:
+    if not device_id or not filename:
+        return
+    with device_state_lock:
+        entry = device_state.setdefault(device_id, {})
+        entry["last_capture"] = filename
+
 def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
     if not mqtt_client_ref: return False
     try:
@@ -97,6 +105,8 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
     if capture:
         capture["device_id"] = device_id
         socketio.emit("camera_capture", capture)
+        if device_id and capture.get("filename"):
+            _set_last_capture(device_id, capture["filename"])
         # Opcjonalnie: automatyczny upload do Firebase Storage
         # with open(capture['path'], 'rb') as f:
         #     firebase_client.upload_file(f, capture['filename'], 'image/jpeg', device_id, None)
@@ -171,6 +181,12 @@ def register():
 def dashboard_page():
     # Pobieramy urządzenia TYLKO dla zalogowanego użytkownika
     devices = firebase_client.list_devices_for_owner(current_user.id)
+    with device_state_lock:
+        state_snapshot = {k: dict(v) for k, v in device_state.items()}
+    for dev in devices:
+        state = state_snapshot.get(dev.get("id"))
+        if state and state.get("last_capture"):
+            dev["last_capture"] = state["last_capture"]
     return render_template('dashboard.html', devices=devices, user=current_user)
 
 @app.route('/captures/<path:filename>')

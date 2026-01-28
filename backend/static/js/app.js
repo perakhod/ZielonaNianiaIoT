@@ -157,6 +157,14 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    // Obsługa przycisku pompy
-    // Brak globalnych przycisków w dashboardzie; sterowanie jest w HTML per-device.
+    // Expose command sender for inline onclick handlers in templates.
+    window.sendCommand = (deviceId, command, extra = {}) => {
+        if (!deviceId || !command) return;
+        const requestId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const payload = { command, request_id: requestId, ...extra };
+        if (command === "pump" && !payload.state) {
+            payload.state = "on";
+        }
+        socket.emit("send_command", { device_id: deviceId, payload });
+    };
 }); 

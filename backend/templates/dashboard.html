@@ -45,7 +45,11 @@
                     
                     <div class="card border-0 shadow-soft rounded-5 overflow-hidden mb-4">
                         <div class="position-relative bg-dark d-flex align-items-center justify-content-center" style="height: 320px; background-color: #2c3e50;">
-                            <img id="img-{{ dev.id }}" src="https://placehold.co/800x600/e8f5e9/4CAF50?text=Ładowanie..." class="w-100 h-100 object-fit-cover">
+                            {% if dev.last_capture %}
+                                <img id="img-{{ dev.id }}" src="/captures/{{ dev.last_capture }}" class="w-100 h-100 object-fit-cover">
+                            {% else %}
+                                <img id="img-{{ dev.id }}" src="https://placehold.co/800x600/e8f5e9/4CAF50?text=Ładowanie..." class="w-100 h-100 object-fit-cover">
+                            {% endif %}
                             
                             <div class="position-absolute top-0 start-0 m-3">
                                 <span class="badge bg-white text-dark shadow-sm rounded-pill px-3 py-2 font-nunito">
