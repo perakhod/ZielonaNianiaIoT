@@ -66,15 +66,13 @@
 
     <!-- Rejestracja Service Workera w root: /sw.js -->
     <script>
-      if ("serviceWorker" in navigator) {
-        window.addEventListener("load", () => {
-          navigator.serviceWorker.register("/sw.js").then((reg) => {
-            console.log("[PWA] Service Worker registered:", reg.scope);
-          }).catch((err) => {
-            console.warn("[PWA] Service Worker register failed:", err);
-          });
-        });
-      }
+        if ("serviceWorker" in navigator) {
+            window.addEventListener("load", () => {
+            navigator.serviceWorker.register("/sw.js")
+                .then((reg) => console.log("[PWA] SW registered:", reg.scope))
+                .catch((err) => console.warn("[PWA] SW register failed:", err));
+            });
+        }
     </script>
 
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
