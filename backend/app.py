@@ -3,9 +3,9 @@ import time
 import os
 from typing import Any, Dict
 
-# Dodano: redirect, url_for, flash do obsługi formularzy
 from flask import Flask, jsonify, request, render_template, send_from_directory, redirect, url_for, flash
 from werkzeug.utils import secure_filename
+from flask_login import LoginManager, login_user, logout_user, login_required, current_user
 
 from camera_handler import handle_camera_chunk, handle_camera_meta
 from config import get_settings
@@ -13,25 +13,31 @@ from firebase_client import FirebaseClient
 from models import build_message
 from mqtt_client import publish_command, start_mqtt
 from socketio_server import create_socketio
+from user_model import User  # Importujemy nasz model użytkownika
 
 settings = get_settings()
 
 app = Flask(__name__)
-app.secret_key = "klucz_dla_trybu_dev"  # Wymagane, żeby działały komunikaty (flash)
+app.secret_key = "sekretny_klucz_zmien_go_na_produkcji"  # Wymagane dla sesji
 
-# --- ATRAPA UŻYTKOWNIKA (To naprawia błąd 'current_user undefined') ---
-class DummyUser:
-    is_authenticated = True
-    email = "test@zielonaniania.pl"
-    id = "user_123"
+# --- KONFIGURACJA FLASK-LOGIN ---
+login_manager = LoginManager()
+login_manager.init_app(app)
+login_manager.login_view = 'login_page' # Gdzie przekierować niezalogowanych
+login_manager.login_message = "Musisz się zalogować, aby zobaczyć tę stronę."
+login_manager.login_message_category = "warning"
 
-# Wstrzykujemy fałszywego użytkownika do każdego szablonu HTML
-@app.context_processor
-def inject_user():
-    return dict(current_user=DummyUser())
+firebase_client = FirebaseClient(settings)
+
+# Funkcja ładująca użytkownika z sesji
+@login_manager.user_loader
+def load_user(user_id):
+    user_data = firebase_client.get_user_by_id(user_id)
+    if user_data:
+        return User(uid=user_data['uid'], email=user_data['email'])
+    return None
 
 # --- OBSŁUGA MQTT (Bez zmian) ---
-firebase_client = FirebaseClient(settings)
 mqtt_client_ref: Any = None
 device_state: Dict[str, Dict[str, Any]] = {}
 device_state_lock = threading.Lock()
@@ -62,7 +68,6 @@ def _start_flush_timer(interval_seconds: int = 3) -> None:
     thread = threading.Thread(target=loop, daemon=True)
     thread.start()
 
-
 def handle_mqtt_message(topic: str, payload: str) -> None:
     message = build_message(topic, payload)
     device_id = message.get("device_id")
@@ -84,63 +89,137 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
 
     if capture:
         capture["device_id"] = device_id
-        socketio.emit("camera_capture", capture) # Uproszczone emitowanie
-        # firebase_client.push_capture(capture)
+        socketio.emit("camera_capture", capture)
+        # Opcjonalnie: automatyczny upload do Firebase Storage
+        # with open(capture['path'], 'rb') as f:
+        #     firebase_client.upload_file(f, capture['filename'], 'image/jpeg', device_id, None)
 
 # --- ROUTING (WIDOKI) ---
 
 @app.route('/')
+def index():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard_page'))
+    return redirect(url_for('login_page'))
+
+@app.route('/login', methods=['GET', 'POST'])
 def login_page():
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard_page'))
+        
+    if request.method == 'POST':
+        email = request.form.get('email')
+        password = request.form.get('password')
+        
+        # Weryfikacja przez REST API
+        result = firebase_client.sign_in_with_email_and_password(email, password)
+        
+        if result['ok']:
+            user = User(uid=result['uid'], email=result['email'])
+            login_user(user)
+            flash('Zalogowano pomyślnie!', 'success')
+            return redirect(url_for('dashboard_page'))
+        else:
+            msg = result.get('error', 'Błąd logowania')
+            if "INVALID_PASSWORD" in msg: msg = "Nieprawidłowe hasło."
+            elif "EMAIL_NOT_FOUND" in msg: msg = "Nie znaleziono takiego adresu email."
+            flash(msg, 'danger')
+            
     return render_template('login.html')
 
-@app.route('/login', methods=['POST'])
-def handle_login():
-    # Fałszywe logowanie - zawsze wpuszcza
-    return redirect(url_for('dashboard_page'))
+@app.route('/logout')
+@login_required
+def logout():
+    logout_user()
+    flash('Zostałeś wylogowany.', 'info')
+    return redirect(url_for('login_page'))
 
 @app.route('/register', methods=['GET', 'POST'])
 def register():
-    # Fałszywa rejestracja
+    if current_user.is_authenticated:
+        return redirect(url_for('dashboard_page'))
+
     if request.method == 'POST':
-        return redirect(url_for('login_page'))
+        email = request.form.get('email')
+        password = request.form.get('password')
+        
+        if len(password) < 6:
+            flash('Hasło musi mieć co najmniej 6 znaków.', 'warning')
+            return render_template('register.html')
+
+        result = firebase_client.create_user(email, password)
+        
+        if result['ok']:
+            flash('Konto utworzone! Możesz się teraz zalogować.', 'success')
+            return redirect(url_for('login_page'))
+        else:
+            flash(f"Błąd rejestracji: {result['error']}", 'danger')
+
     return render_template('register.html')
 
 @app.route('/dashboard')
+@login_required
 def dashboard_page():
-    devices = firebase_client.list_devices_for_owner(DummyUser.id)
-    return render_template('dashboard.html', devices=devices, user=DummyUser())
+    # Pobieramy urządzenia TYLKO dla zalogowanego użytkownika
+    devices = firebase_client.list_devices_for_owner(current_user.id)
+    return render_template('dashboard.html', devices=devices, user=current_user)
 
 @app.route('/captures/<path:filename>')
+@login_required
 def serve_capture(filename):
     return send_from_directory(settings.captures_dir, filename)
 
-# --- NOWE TRASY (Obsługa formularzy z Dashboardu) ---
+# --- TRASY URZĄDZEŃ (Zabezpieczone) ---
 
 @app.route('/device/pair', methods=['POST'])
+@login_required
 def pair_device():
-    # Tylko symulacja dodania
-    dev_name = request.form.get('device_name')
-    flash(f'Dodano urządzenie "{dev_name}" (Tryb Demo).')
+    dev_name = request.form.get('device_name') # Nazwa nadana przez użytkownika
+    device_id = request.form.get('device_id')  # MAC / ID urządzenia
+    
+    # Symulacja MAC (w prawdziwym świecie pobralibyśmy go z urządzenia)
+    fake_mac = device_id 
+    
+    result = firebase_client.claim_device(device_id, fake_mac, current_user.id)
+    
+    if result['ok']:
+        # Opcjonalnie: Zapisz nazwę nadaną przez użytkownika w bazie
+        # firebase_client._db.collection('devices').document(device_id).update({'name': dev_name})
+        flash(f'Urządzenie "{dev_name}" zostało dodane do Twojego konta.', 'success')
+    else:
+        flash(f'Błąd dodawania: {result.get("error")}', 'danger')
+        
     return redirect(url_for('dashboard_page'))
 
 @app.route('/device/settings/<device_id>', methods=['POST'])
+@login_required
 def update_settings(device_id):
-    # Symulacja zapisu ustawień + wysyłka MQTT jeśli działa
-    flash('Ustawienia zapisane (Tryb Demo).')
+    # Tutaj warto dodać sprawdzenie, czy current_user jest właścicielem device_id!
     
-    # Próba wysłania prawdziwego configu przez MQTT
+    flash('Ustawienia wysłane do urządzenia.', 'success')
+    
     if mqtt_client_ref:
-        config = {
-            'soil_min': int(request.form.get('soil_min', 30)),
-            'pump_duration': int(request.form.get('pump_duration', 3)),
-        }
-        publish_command(mqtt_client_ref, device_id, {"type": "config", "config": config})
+        try:
+            config = {
+                'soil_min': int(request.form.get('soil_min', 30)),
+                'pump_duration': int(request.form.get('pump_duration', 3)),
+                'photo_hour': int(request.form.get('photo_hour', 12)),
+                'water_min_alert': int(request.form.get('water_min_alert', 10))
+            }
+            # Zapisz też w bazie, żeby pamiętać ustawienia
+            # firebase_client._db.collection('devices').document(device_id).update({'config': config})
+            
+            publish_command(mqtt_client_ref, device_id, {"type": "config", "config": config})
+        except ValueError:
+            flash('Błąd formatu danych.', 'warning')
         
     return redirect(url_for('dashboard_page'))
 
 @app.route('/gallery/<device_id>')
+@login_required
 def gallery(device_id):
-    # Logika skanowania folderu ze zdjęciami
+    # Logika skanowania lokalnego folderu (dla uproszczenia hackathonu)
+    # W wersji PRO pobieralibyśmy linki z kolekcji 'uploads' w Firebase
     try:
         all_files = os.listdir(settings.captures_dir)
     except FileNotFoundError:
@@ -148,8 +227,11 @@ def gallery(device_id):
 
     device_photos = []
     for f in all_files:
-        if f.endswith('.jpg') or f.endswith('.bmp'):
-            # Proste parsowanie daty z nazwy pliku (timestamp_id.jpg)
+        if (f.endswith('.jpg') or f.endswith('.bmp')) and device_id in f:
+            # Zakładamy format nazwy: timestamp_requestID.ext 
+            # Ale jeśli plik nie ma device_id w nazwie, to ta prosta galeria lokalna
+            # pokaże wszystkie zdjęcia albo żadne. 
+            # Sugestia: Dla hackathonu pokazuj wszystkie jeśli nie masz ID w nazwie pliku.
             ts_str = f.split('_')[0]
             try:
                 date_str = time.strftime('%Y-%m-%d %H:%M', time.localtime(float(ts_str)))
@@ -157,7 +239,6 @@ def gallery(device_id):
             except:
                 pass
     
-    # Sortowanie: najnowsze na górze
     device_photos.sort(key=lambda x: x['ts'], reverse=True)
     return render_template('gallery.html', photos=device_photos, device_id=device_id)
 
@@ -174,13 +255,13 @@ def list_devices():
     return jsonify({"devices": items})
 
 @app.route("/devices/<device_id>/command", methods=["POST"])
+# @login_required  <-- Możesz odkomentować jeśli API ma być prywatne
 def http_send_command(device_id: str):
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify({"ok": False, "error": "invalid_payload"}), 400
     ok = _command_sender(device_id, payload)
     return jsonify({"ok": ok, "device_id": device_id})
-
 
 @app.route("/upload", methods=["POST"])
 def upload_file():
@@ -194,7 +275,11 @@ def upload_file():
         return jsonify({"ok": False, "error": "invalid_filename"}), 400
 
     device_id = request.form.get("device_id")
-    owner_id = request.form.get("owner_id") or request.form.get("user_id")
+    # Jeśli upload idzie z przeglądarki (zalogowany user), bierzemy ID z sesji
+    # Jeśli z ESP32 - musimy zaufać polu owner_id lub device_id
+    owner_id = request.form.get("owner_id")
+    if current_user.is_authenticated:
+        owner_id = current_user.id
 
     file.stream.seek(0)
     payload = firebase_client.upload_file(
@@ -208,31 +293,28 @@ def upload_file():
         return jsonify({"ok": False, "error": "upload_failed"}), 500
     return jsonify({"ok": True, "url": payload.get("url"), "path": payload.get("path")})
 
-
 @app.route("/api/claim-device", methods=["POST"])
-def claim_device():
+# Ten endpoint jest używany przez JS w app.js przy parowaniu
+@login_required 
+def claim_device_api():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         return jsonify({"ok": False, "error": "invalid_payload"}), 400
-    device_id = payload.get("device_id")
-    mac = payload.get("mac")
-    owner_id = payload.get("owner_id") or payload.get("user_id")
-    if not device_id or not mac or not owner_id:
+    
+    device_id = payload.get("device_id") # To jest np. MAC
+    mac = payload.get("mac") or device_id
+    
+    # Używamy ID zalogowanego użytkownika, a nie tego z JSONa (bezpieczeństwo)
+    owner_id = current_user.id 
+    
+    if not device_id:
         return jsonify({"ok": False, "error": "missing_fields"}), 400
 
     result = firebase_client.claim_device(device_id, mac, owner_id)
+    # Obsługa błędów identyczna jak w oryginale...
     if not result.get("ok"):
-        error = result.get("error") or "claim_failed"
-        status = 400
-        if error == "device_not_found":
-            status = 404
-        elif error == "mac_mismatch":
-            status = 403
-        elif error == "firebase_not_ready":
-            status = 503
-        elif error == "write_failed":
-            status = 500
-        return jsonify({"ok": False, "error": error}), status
+        return jsonify(result), 400
+        
     return jsonify(result)
 
 

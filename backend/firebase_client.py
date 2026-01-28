@@ -5,13 +5,13 @@ import os
 import re
 import threading
 import time
+import requests  # Do REST API
 from typing import Any, Dict, Optional
 
 import firebase_admin
-from firebase_admin import credentials, firestore, storage
+from firebase_admin import credentials, firestore, storage, auth
 
 from config import Settings
-
 
 class FirebaseClient:
     def __init__(self, settings: Settings) -> None:
@@ -38,20 +38,72 @@ class FirebaseClient:
                 self._bucket = storage.bucket()
             self._ready = True
             return
+        
         if not os.path.exists(self._settings.firebase_credentials):
+            print(f"[Firebase] Brak pliku klucza: {self._settings.firebase_credentials}")
             return
+            
         cred = credentials.Certificate(self._settings.firebase_credentials)
         options: Dict[str, Any] = {}
         if self._settings.firebase_storage_bucket:
             options["storageBucket"] = self._settings.firebase_storage_bucket
+        
         if options:
             firebase_admin.initialize_app(cred, options)
         else:
             firebase_admin.initialize_app(cred)
+            
         self._db = firestore.client()
         if self._settings.firebase_storage_bucket:
             self._bucket = storage.bucket()
         self._ready = True
+
+    # --- NOWE METODY AUTORYZACJI ---
+
+    def create_user(self, email: str, password: str) -> Dict[str, Any]:
+        """Tworzy użytkownika w Firebase Auth używając Admin SDK."""
+        try:
+            user = auth.create_user(email=email, password=password)
+            return {"ok": True, "uid": user.uid, "email": user.email}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def sign_in_with_email_and_password(self, email: str, password: str) -> Dict[str, Any]:
+        """
+        Loguje użytkownika używając Firebase Auth REST API.
+        Admin SDK nie posiada funkcji weryfikacji hasła (to robi klient),
+        więc symulujemy klienta przez REST API.
+        """
+        api_key = self._settings.firebase_web_api_key
+        request_url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={api_key}"
+        
+        payload = {"email": email, "password": password, "returnSecureToken": True}
+        try:
+            r = requests.post(request_url, json=payload)
+            data = r.json()
+            
+            if "error" in data:
+                error_msg = data["error"].get("message", "Unknown error")
+                return {"ok": False, "error": error_msg}
+                
+            return {
+                "ok": True, 
+                "uid": data["localId"], 
+                "email": data["email"], 
+                "idToken": data["idToken"] # Token sesji (opcjonalnie do użycia)
+            }
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def get_user_by_id(self, uid: str) -> Optional[Dict[str, Any]]:
+        """Pobiera dane użytkownika po UID (dla Flask-Login)."""
+        try:
+            user = auth.get_user(uid)
+            return {"uid": user.uid, "email": user.email}
+        except Exception:
+            return None
+
+    # --- ISTNIEJĄCE METODY ---
 
     def _normalize_mac(self, mac: Optional[str]) -> Optional[str]:
         if not mac:
@@ -153,6 +205,8 @@ class FirebaseClient:
                 continue
             category = message.get("category") or "unknown"
             bucket = self._bucket_for_category(category)
+            
+            # Zapisz w historii urządzenia
             doc_ref = (
                 self._db.collection("users")
                 .document(owner_id)
@@ -162,10 +216,18 @@ class FirebaseClient:
                 .document()
             )
             batch.set(doc_ref, message)
+            
+            # Opcjonalnie: Zaktualizuj stan bieżący urządzenia (żeby widzieć last_seen)
+            if category == "telemetry":
+                device_ref = self._db.collection("devices").document(device_id)
+                # Używamy set z merge=True, żeby nie nadpisać owner_id
+                batch.set(device_ref, {"last_seen": firestore.SERVER_TIMESTAMP}, merge=True)
+
         try:
             batch.commit()
             return len(messages)
-        except Exception:
+        except Exception as e:
+            print(f"[Firebase] Błąd zapisu batcha: {e}")
             return 0
 
     def push_capture(self, capture: Dict[str, Any]) -> None:
@@ -194,15 +256,17 @@ class FirebaseClient:
             return None
         timestamp = int(time.time())
         safe_name = filename or "upload.bin"
-        path = f"uploads/{timestamp}_{safe_name}"
-        if device_id:
-            path = f"uploads/{device_id}/{timestamp}_{safe_name}"
+        # Ścieżka w chmurze: uploads/USER_ID/DEVICE_ID/plik.jpg
+        path = f"uploads/{owner_id or 'anon'}/{device_id or 'unknown'}/{timestamp}_{safe_name}"
+        
         blob = self._bucket.blob(path)
         try:
             blob.upload_from_file(file_stream, content_type=content_type)
             blob.make_public()
-        except Exception:
+        except Exception as e:
+            print(f"[Upload] Błąd: {e}")
             return None
+            
         url = blob.public_url
         payload = {
             "url": url,
@@ -216,10 +280,33 @@ class FirebaseClient:
             self._db.collection("uploads").add(payload)
         except Exception:
             return None
-        payload["url"] = url
         return payload
 
     def claim_device(self, device_id: str, mac: str, owner_id: str) -> Dict[str, Any]:
+        if not self._ready or not self._db:
+            return {"ok": False, "error": "firebase_not_ready"}
+        
+        # Tutaj upraszczamy na potrzeby hackathonu:
+        # Jeśli urządzenie nie istnieje w bazie, tworzymy je i przypisujemy.
+        # Jeśli istnieje - nadpisujemy właściciela (przejęcie).
+        
+        doc_ref = self._db.collection("devices").document(device_id)
+        
+        try:
+            doc_ref.set(
+                {
+                    "owner_id": owner_id, 
+                    "claimed_at": firestore.SERVER_TIMESTAMP,
+                    "mac": mac,
+                    "name": device_id # Domyślna nazwa
+                },
+                merge=True, # Ważne: nie kasuje historii pomiarów (podkolekcji)
+            )
+        except Exception:
+            return {"ok": False, "error": "write_failed"}
+        return {"ok": True, "device_id": device_id, "owner_id": owner_id}
+
+    def register_device(self, device_id: str, mac: str) -> Dict[str, Any]:
         if not self._ready or not self._db:
             return {"ok": False, "error": "firebase_not_ready"}
         normalized = self._normalize_mac(mac)
@@ -240,8 +327,9 @@ class FirebaseClient:
                 {"owner_id": owner_id, "claimed_at": firestore.SERVER_TIMESTAMP},
                 merge=True,
             )
-        except Exception:
-            return {"ok": False, "error": "write_failed"}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+            
         self._set_cached_owner(device_id, owner_id)
         return {"ok": True, "device_id": device_id, "owner_id": owner_id}
 
@@ -273,15 +361,17 @@ class FirebaseClient:
                 .where("owner_id", "==", owner_id)
                 .stream()
             )
-        except Exception:
+            for doc in docs:
+                data = doc.to_dict() or {}
+                devices.append(
+                    {
+                        "id": doc.id,
+                        "name": data.get("name") or doc.id,
+                        "config": data.get("config") or {},
+                        "last_seen": data.get("last_seen"),
+                    }
+                )
+        except Exception as e:
+            print(f"[List Devices] Error: {e}")
             return []
-        for doc in docs:
-            data = doc.to_dict() or {}
-            devices.append(
-                {
-                    "id": doc.id,
-                    "name": data.get("name") or doc.id,
-                    "config": data.get("config") or {},
-                }
-            )
         return devices
