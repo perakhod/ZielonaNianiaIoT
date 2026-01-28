@@ -3,7 +3,8 @@ import time
 import os
 from typing import Any, Dict
 
-from flask import Flask, jsonify, request, render_template, send_from_directory, redirect, url_for, flash
+from datetime import timedelta
+from flask import Flask, jsonify, request, render_template, send_from_directory, redirect, url_for, flash, session
 from werkzeug.utils import secure_filename
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
 
@@ -18,7 +19,10 @@ from user_model import User  # Importujemy nasz model użytkownika
 settings = get_settings()
 
 app = Flask(__name__)
-app.secret_key = "sekretny_klucz_zmien_go_na_produkcji"  # Wymagane dla sesji
+app.secret_key = os.getenv("SECRET_KEY", "sekretny_klucz_zmien_go_na_produkcji")
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = False
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
 
 # --- KONFIGURACJA FLASK-LOGIN ---
 login_manager = LoginManager()
@@ -35,6 +39,9 @@ def load_user(user_id):
     user_data = firebase_client.get_user_by_id(user_id)
     if user_data:
         return User(uid=user_data['uid'], email=user_data['email'])
+    cached_email = session.get("user_email")
+    if cached_email:
+        return User(uid=user_id, email=cached_email)
     return None
 
 # --- OBSŁUGA MQTT (Bez zmian) ---
@@ -116,7 +123,9 @@ def login_page():
         
         if result['ok']:
             user = User(uid=result['uid'], email=result['email'])
-            login_user(user)
+            login_user(user, remember=True)
+            session.permanent = True
+            session["user_email"] = result["email"]
             flash('Zalogowano pomyślnie!', 'success')
             return redirect(url_for('dashboard_page'))
         else:

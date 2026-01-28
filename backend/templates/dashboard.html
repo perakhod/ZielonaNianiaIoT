@@ -38,7 +38,7 @@
 
     <div class="tab-content" id="pills-tabContent">
         {% for dev in devices %}
-        <div class="tab-pane fade {% if loop.first %}show active{% endif %}" id="pills-{{ dev.id }}" role="tabpanel">
+        <div class="tab-pane fade {% if loop.first %}show active{% endif %}" id="pills-{{ dev.id }}" role="tabpanel" data-device-id="{{ dev.id }}">
             
             <div class="row g-4">
                 <div class="col-lg-6">
@@ -94,6 +94,16 @@
                                 <small class="text-muted font-nunito fw-bold">Poziom w Zbiorniku</small>
                             </div>
                         </div>
+                    </div>
+
+                    <div class="card border-0 shadow-soft rounded-5 p-4 mb-4 bg-white">
+                        <h5 class="font-fredoka text-dark mb-3">Wilgotność Gleby</h5>
+                        <canvas id="chart-soil-{{ dev.id }}" height="140"></canvas>
+                    </div>
+
+                    <div class="card border-0 shadow-soft rounded-5 p-4 mb-4 bg-white">
+                        <h5 class="font-fredoka text-dark mb-3">Temperatura i Wilgotność</h5>
+                        <canvas id="chart-env-{{ dev.id }}" height="140"></canvas>
                     </div>
 
                     <div class="card border-0 shadow-soft rounded-5">

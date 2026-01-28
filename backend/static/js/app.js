@@ -3,14 +3,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Elementy DOM
     const els = {
-        temp: document.getElementById("val-temp"),
-        hum: document.getElementById("val-hum"),
-        soil: document.getElementById("val-soil"),
-        light: document.getElementById("val-light"),
-        lastSeen: document.getElementById("last-seen"),
-        logs: document.getElementById("logs"),
-        camImg: document.getElementById("camera-stream"),
-        btnPump: document.getElementById("btn-pump")
+        logs: document.getElementById("logs")
     };
 
     // Konfiguracja wykresów (Chart.js)
@@ -39,35 +32,43 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    const ctxSoil = document.getElementById("chart-soil")?.getContext("2d");
-    const ctxEnv = document.getElementById("chart-env")?.getContext("2d");
+    const deviceCharts = {};
+    const deviceTelemetry = {};
 
-    let chartSoil, chartEnv;
+    document.querySelectorAll("[data-device-id]").forEach((pane) => {
+        const deviceId = pane.getAttribute("data-device-id");
+        if (!deviceId) return;
 
-    if (ctxSoil) {
-        chartSoil = new Chart(ctxSoil, chartConfig("Wilgotność Gleby", "#4CAF50", "rgba(76, 175, 80, 0.2)"));
-    }
-    if (ctxEnv) {
-        chartEnv = new Chart(ctxEnv, {
-            type: 'line',
-            data: {
-                labels: [],
-                datasets: [
-                    { label: 'Temp', borderColor: '#FF69B4', data: [], tension: 0.4, yAxisID: 'y' },
-                    { label: 'Wilg', borderColor: '#2196F3', data: [], tension: 0.4, yAxisID: 'y1' }
-                ]
-            },
-            options: {
-                responsive: true,
-                interaction: { mode: 'index', intersect: false },
-                scales: {
-                    x: { display: false },
-                    y: { type: 'linear', display: true, position: 'left' },
-                    y1: { type: 'linear', display: true, position: 'right', grid: { drawOnChartArea: false } }
+        const ctxSoil = document.getElementById(`chart-soil-${deviceId}`)?.getContext("2d");
+        const ctxEnv = document.getElementById(`chart-env-${deviceId}`)?.getContext("2d");
+
+        const charts = {};
+        if (ctxSoil) {
+            charts.soil = new Chart(ctxSoil, chartConfig("Wilgotność Gleby", "#4CAF50", "rgba(76, 175, 80, 0.2)"));
+        }
+        if (ctxEnv) {
+            charts.env = new Chart(ctxEnv, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        { label: 'Temp', borderColor: '#FF69B4', data: [], tension: 0.4, yAxisID: 'y' },
+                        { label: 'Wilg', borderColor: '#2196F3', data: [], tension: 0.4, yAxisID: 'y1' }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    interaction: { mode: 'index', intersect: false },
+                    scales: {
+                        x: { display: false },
+                        y: { type: 'linear', display: true, position: 'left' },
+                        y1: { type: 'linear', display: true, position: 'right', grid: { drawOnChartArea: false } }
+                    }
                 }
-            }
-        });
-    }
+            });
+        }
+        deviceCharts[deviceId] = charts;
+    });
 
     // Pomocnicza funkcja do aktualizacji wykresu
     function updateChart(chart, label, dataPoints) {
@@ -104,65 +105,58 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!msg || !msg.parsed) return;
         const data = msg.parsed;
         const topic = msg.topic;
+        const deviceId = msg.device_id;
         const now = new Date().toLocaleTimeString();
 
         // Jeśli to telemetria
         if (topic.includes("telemetry") && !topic.includes("camera")) {
-            if (els.lastSeen) els.lastSeen.innerText = now;
-            
             // Aktualizacja kafelków
-            if (data.temp !== undefined && els.temp) els.temp.innerText = data.temp.toFixed(1);
-            if (data.humidity !== undefined && els.hum) els.hum.innerText = data.humidity.toFixed(0);
-            if (data.soil !== undefined && els.soil) els.soil.innerText = data.soil.toFixed(0);
-            if (data.light !== undefined && els.light) els.light.innerText = data.light.toFixed(0);
+            if (deviceId) {
+                const soilEl = document.getElementById(`soil-${deviceId}`);
+                const waterEl = document.getElementById(`water-${deviceId}`);
+                const value = typeof data.value === "number" ? data.value : null;
+                if (value !== null) {
+                    if (topic.endsWith("/telemetry/soil_moisture") && soilEl) {
+                        soilEl.innerText = value.toFixed(0) + "%";
+                    }
+                    if (topic.endsWith("/telemetry/water_level") && waterEl) {
+                        waterEl.innerText = value.toFixed(0) + "%";
+                    }
+                }
+            }
 
             // Aktualizacja Wykresów
-            if (data.soil !== undefined) updateChart(chartSoil, now, data.soil);
-            if (data.temp !== undefined && data.humidity !== undefined) {
-                updateChart(chartEnv, now, [data.temp, data.humidity]);
+            if (deviceId && deviceCharts[deviceId]) {
+                const value = typeof data.value === "number" ? data.value : null;
+                const state = deviceTelemetry[deviceId] || { temp: null, humidity: null };
+
+                if (value !== null) {
+                    if (topic.endsWith("/telemetry/soil_moisture")) {
+                        updateChart(deviceCharts[deviceId].soil, now, value);
+                    } else if (topic.endsWith("/telemetry/temperature")) {
+                        state.temp = value;
+                    } else if (topic.endsWith("/telemetry/humidity_air")) {
+                        state.humidity = value;
+                    }
+                }
+
+                if (state.temp !== null && state.humidity !== null) {
+                    updateChart(deviceCharts[deviceId].env, now, [state.temp, state.humidity]);
+                }
+                deviceTelemetry[deviceId] = state;
             }
         }
     });
 
     socket.on("camera_capture", (capture) => {
-        if (capture && capture.filename && els.camImg) {
-            // Dodajemy losowy parametr, żeby ominąć cache przeglądarki
-            els.camImg.src = `/captures/${capture.filename}?t=${new Date().getTime()}`;
+        if (capture && capture.filename && capture.device_id) {
+            const img = document.getElementById(`img-${capture.device_id}`);
+            if (img) {
+                img.src = `/captures/${capture.filename}?t=${new Date().getTime()}`;
+            }
         }
     });
 
     // Obsługa przycisku pompy
-    if (els.btnPump) {
-        els.btnPump.addEventListener("click", () => {
-            const deviceId = "test_device"; // Tutaj w przyszłości dynamiczne ID
-            
-            // Animacja przycisku
-            const originalText = els.btnPump.innerHTML;
-            els.btnPump.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Podlewam...';
-            els.btnPump.disabled = true;
-
-            socket.emit("send_command", {
-                device_id: deviceId, // To musi pasować do Twojego device_token w config.py lub być pobierane dynamicznie
-                payload: { command: "pump", state: "on", duration: 3 }
-            });
-
-            // Reset przycisku po 3 sekundach
-            setTimeout(() => {
-                els.btnPump.innerHTML = originalText;
-                els.btnPump.disabled = false;
-            }, 3000);
-        });
-    }
-    
-    // Obsługa przycisku zdjęcia
-    const btnSnapshot = document.getElementById("btn-snapshot");
-    if (btnSnapshot) {
-        btnSnapshot.addEventListener("click", () => {
-             socket.emit("send_command", {
-                device_id: "test_device", 
-                payload: { command: "camera_snapshot" }
-            });
-            alert("Wysłano żądanie zdjęcia!");
-        });
-    }
-});
+    // Brak globalnych przycisków w dashboardzie; sterowanie jest w HTML per-device.
+}); 
