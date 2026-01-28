@@ -61,7 +61,7 @@ def get_settings() -> Settings:
         
         firebase_credentials=os.getenv("FIREBASE_CREDENTIALS", "firebase-service-account.json"),
         firebase_storage_bucket=os.getenv("FIREBASE_STORAGE_BUCKET", ""),
-        firebase_web_api_key=os.getenv("FIREBASE_WEB_API_KEY", "AIzaSyBUR6W4s_rqBzxezydzx8c6Jov_0HOnsiQ"),
+        firebase_web_api_key=os.getenv("FIREBASE_WEB_API_KEY", ""),
 
         socketio_cors_origins=os.getenv("SOCKETIO_CORS_ORIGINS", "*"),
         server_host=os.getenv("SERVER_HOST", "0.0.0.0"),
