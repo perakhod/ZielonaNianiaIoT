@@ -51,7 +51,7 @@
                         </div>
 
                         <div class="camera-card__footer d-flex align-items-center gap-2 justify-content-between bg-white p-3 border-top">
-                            <button class="btn btn-main flex-grow-1 shadow-none" onclick="takePhoto('{{ dev.id }}')">
+                            <button id="btn-take-photo-{{ dev.id }}" class="btn btn-main flex-grow-1 shadow-none" onclick="takePhoto('{{ dev.id }}')">
                                 <i class="fas fa-camera me-1"></i> Zdjęcie
                             </button>
                             <a href="/gallery/{{ dev.id }}" class="btn btn-light border d-flex align-items-center justify-content-center text-muted" style="width: 46px; height: 46px; border-radius: 50%; padding: 0;" title="Galeria">
@@ -123,7 +123,7 @@
                                     <h6 class="fw-bold text-dark m-0"><i class="fas fa-chart-area me-2 text-primary"></i>Historia Pomiarów</h6>
                                     <span class="badge bg-light text-muted">Ostatnia godzina</span>
                                 </div>
-                                <div class="flex-grow-1" style="position: relative; width: 100%; min-height: 250px;">
+                                <div class="flex-grow-1 position-relative w-100" style="min-height: 250px;">
                                     <canvas id="chart-main-{{ dev.id }}"></canvas>
                                 </div>
                             </div>
@@ -132,7 +132,7 @@
                         <div class="col-md-4">
                             <div class="d-flex flex-column gap-3 h-100">
                                 <button class="btn btn-outline-primary fw-bold py-3 rounded-4 shadow-sm flex-grow-1 d-flex align-items-center justify-content-center gap-3 border-2"
-                                        onclick="sendCommand('{{ dev.id }}', 'pump', {state: 'on', duration: {{ dev.config.pump_duration| default(3) }} })">
+                                        onclick="sendCommand('{{ dev.id }}', 'pump', {state: 'on', duration: {{ dev.config.pump_duration|default(3) }} })">
                                     <i class="fas fa-shower fs-2"></i>
                                     <div class="text-start lh-1">
                                         <div class="d-block">Podlej</div>

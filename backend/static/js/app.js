@@ -1,8 +1,7 @@
 document.addEventListener("DOMContentLoaded", () => {
   // ---------- Socket.IO ----------
   const socket = io({
-    transports: ["polling"],
-    upgrade: false,
+    transports: ["websocket", "polling"],
     withCredentials: true,
   });
 
@@ -22,10 +21,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function nowLabel() {
     return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-
-  function nowPretty() {
-    return new Date().toLocaleString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
   function updateChart(chart, label, dataMap) {
@@ -188,9 +183,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (topic.endsWith("soil_moisture")) {
         safeText(`soil-${deviceId}`, `${val.toFixed(0)}`);
-        const progressBar = document.querySelector(`#card-soil-${deviceId} .progress-bar-custom`);
-        if (progressBar) progressBar.style.width = `${val}%`;
-
+        
+        // Alert wizualny (czerwona ramka)
         const card = document.getElementById(`card-soil-${deviceId}`);
         if (card && val < 30) card.classList.add("alert-state");
         else if (card) card.classList.remove("alert-state");
@@ -226,45 +220,59 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!deviceId) return;
 
     const statusEl = document.getElementById(`camera-status-${deviceId}`);
-    const btn = document.querySelector(`button[onclick="takePhoto('${deviceId}')"]`);
+    // Używamy getElementById, aby precyzyjnie trafić w przycisk
+    const btn = document.getElementById(`btn-take-photo-${deviceId}`);
 
+    // Pokaż spinner
     if (statusEl) statusEl.classList.remove("d-none");
     
+    // Zablokuj przycisk
     if (btn) {
       btn.disabled = true;
-      btn.dataset.prevContent = btn.innerHTML;
-      btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+      // Zapisz oryginalny tekst, jeśli jeszcze nie jest zapisany
+      if (!btn.dataset.prevContent) {
+          btn.dataset.prevContent = btn.innerHTML;
+      }
+      btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Czekaj...';
     }
 
+    // Wyślij komendę MQTT
     window.sendCommand(deviceId, "camera_snapshot");
 
+    // Fallback: przywróć stan przycisku po 15s jeśli nie przyjdzie odpowiedź
     setTimeout(() => {
-      const statusEl2 = document.getElementById(`camera-status-${deviceId}`);
-      const btn2 = document.querySelector(`button[onclick="takePhoto('${deviceId}')"]`);
+      const statusElCheck = document.getElementById(`camera-status-${deviceId}`);
+      const btnCheck = document.getElementById(`btn-take-photo-${deviceId}`);
       
-      if (statusEl2 && !statusEl2.classList.contains("d-none")) {
-        statusEl2.classList.add("d-none");
-        if (btn2) {
-          btn2.disabled = false;
-          btn2.innerHTML = btn2.dataset.prevContent || '<i class="fas fa-camera me-1"></i> Zdjęcie';
+      // Jeśli nadal jest spinner (czyli nie przyszło zdjęcie), ukryj go
+      if (statusElCheck && !statusElCheck.classList.contains("d-none")) {
+        statusElCheck.classList.add("d-none");
+        if (btnCheck) {
+          btnCheck.disabled = false;
+          btnCheck.innerHTML = btnCheck.dataset.prevContent || '<i class="fas fa-camera me-1"></i> Zdjęcie';
         }
       }
-    }, 10000);
+    }, 15000);
   };
 
+  // Odbiór zdjęcia z serwera (Socket.IO)
   socket.on("camera_capture", (capture) => {
     if (!capture || !capture.filename || !capture.device_id) return;
 
     const deviceId = capture.device_id;
     const img = document.getElementById(`img-${deviceId}`);
+    
+    // Podmień źródło obrazka
     if (img) {
       img.src = `/captures/${capture.filename}?t=${Date.now()}`;
     }
 
+    // Ukryj spinner
     const statusEl = document.getElementById(`camera-status-${deviceId}`);
     if (statusEl) statusEl.classList.add("d-none");
 
-    const btn = document.querySelector(`button[onclick="takePhoto('${deviceId}')"]`);
+    // Odblokuj przycisk
+    const btn = document.getElementById(`btn-take-photo-${deviceId}`);
     if (btn) {
       btn.disabled = false;
       btn.innerHTML = btn.dataset.prevContent || '<i class="fas fa-camera me-1"></i> Zdjęcie';
