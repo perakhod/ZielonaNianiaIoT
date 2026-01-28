@@ -1,7 +1,5 @@
-const CACHE_NAME = 'zielona-niania-v1';
+const CACHE_NAME = 'zielona-niania-v2'; // Zmieniłem wersję na v2, żeby wymusić update
 const ASSETS_TO_CACHE = [
-  '/',
-  '/dashboard',
   '/static/css/style.css',
   '/static/js/app.js',
   '/static/manifest.json',
@@ -10,8 +8,9 @@ const ASSETS_TO_CACHE = [
   'https://fonts.googleapis.com/css2?family=Fredoka:wght@300..700&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap&subset=latin,latin-ext'
 ];
 
-// Instalacja i cache'owanie plików
+// Instalacja i cache'owanie plików statycznych
 self.addEventListener('install', (event) => {
+  self.skipWaiting(); // Wymuś natychmiastową aktywację nowego SW
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(ASSETS_TO_CACHE);
@@ -19,16 +18,47 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// Pobieranie z cache (Offline strategy)
+// Aktywacja i czyszczenie starego cache
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((cacheNames) => {
+      return Promise.all(
+        cacheNames.map((cacheName) => {
+          if (cacheName !== CACHE_NAME) {
+            return caches.delete(cacheName);
+          }
+        })
+      );
+    })
+  );
+  self.clients.claim(); // Przejmij kontrolę nad stronami natychmiast
+});
+
+// Pobieranie (Fetch Strategy)
 self.addEventListener('fetch', (event) => {
-  // Ignorujemy zapytania do API i Socket.IO (one muszą być online)
-  if (event.request.url.includes('/api/') || event.request.url.includes('socket.io')) {
+  // 1. Ignoruj API, Socket.IO i uploady
+  if (event.request.url.includes('/api/') || 
+      event.request.url.includes('socket.io') ||
+      event.request.method !== 'GET') {
     return;
   }
 
+  // 2. Strategia dla plików HTML (Nawigacja) -> Network Only
+  // Naprawia błąd "redirected response was used"
+  if (event.request.mode === 'navigate') {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+
+  // 3. Strategia dla plików statycznych -> Cache First, Network Fallback
   event.respondWith(
     caches.match(event.request).then((response) => {
-      return response || fetch(event.request);
+      // Jeśli jest w cache, zwróć
+      if (response) {
+        return response;
+      }
+      // Jeśli nie, pobierz z sieci
+      return fetch(event.request);
     })
   );
 });

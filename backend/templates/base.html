@@ -9,33 +9,46 @@
     
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@300..700&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap&subset=latin,latin-ext" rel="stylesheet">
-    
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-</head>
-<body class="bg-pastel">
+    <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+    <meta name="theme-color" content="#4CAF50">
+    <link rel="apple-touch-icon" href="https://placehold.co/192x192/4CAF50/FFFFFF/png?text=ZN">
 
-    <nav class="navbar navbar-expand-lg navbar-light bg-white shadow-soft sticky-top">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+
+    <nav class="navbar navbar-expand-lg navbar-custom sticky-top">
         <div class="container">
-            <a class="navbar-brand d-flex align-items-center" href="/">
-                <i class="fas fa-seedling text-green me-2 fa-lg wobble-hover"></i>
-                <span class="font-fredoka text-dark fs-4">Zielona Niania</span>
+            
+            <a class="navbar-brand d-flex align-items-center gap-2" href="/">
+                <i class="fas fa-leaf text-green fs-4"></i> 
+                <span class="brand-gradient">Zielona Niania</span>
             </a>
             
             {% if current_user.is_authenticated %}
-            <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
-                <span class="navbar-toggler-icon"></span>
+            <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="fas fa-bars fs-3 text-muted"></span>
             </button>
+
             <div class="collapse navbar-collapse" id="navbarNav">
-                <ul class="navbar-nav ms-auto font-nunito fw-bold align-items-center">
+                <ul class="navbar-nav ms-auto align-items-center gap-3">
+                    
                     <li class="nav-item">
-                        <span class="nav-link text-muted me-2">Cześć, {{ current_user.email.split('@')[0] }}!</span>
+                        <div class="d-flex align-items-center gap-2 text-muted">
+                            <div class="bg-light rounded-circle d-flex align-items-center justify-content-center" style="width: 35px; height: 35px;">
+                                <i class="fas fa-user text-green"></i>
+                            </div>
+                            <span class="fw-bold text-dark font-body" style="font-size: 0.95rem;">
+                                {{ current_user.email.split('@')[0] }}
+                            </span>
+                        </div>
                     </li>
-                    <li class="nav-item">
-                        <a class="btn btn-sm btn-outline-danger rounded-pill px-3" href="/logout">
-                            <i class="fas fa-sign-out-alt"></i> Wyloguj
+                    
+                    <li class="nav-item w-100 w-lg-auto">
+                        <a class="btn btn-nav-logout w-100" href="/logout">
+                            <i class="fas fa-sign-out-alt me-2"></i> Wyloguj
                         </a>
                     </li>
                 </ul>
@@ -45,12 +58,13 @@
     </nav>
 
     <div class="container mt-3">
-        {% with messages = get_flashed_messages() %}
+        {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
-                {% for message in messages %}
-                <div class="alert alert-success alert-dismissible fade show rounded-4 shadow-sm font-nunito" role="alert">
+                {% for category, message in messages %}
+                <div class="alert alert-{{ category if category != 'error' else 'danger' }} alert-dismissible fade show border-0 shadow-sm rounded-4" role="alert">
+                    <i class="fas {% if category == 'success' %}fa-check-circle{% else %}fa-info-circle{% endif %} me-2"></i>
                     {{ message }}
-                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    <button type="button" class="btn-close shadow-none" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
                 {% endfor %}
             {% endif %}
@@ -59,14 +73,26 @@
         <div id="js-alerts"></div>
     </div>
 
-    <div class="container py-4 main-container">
+    <main class="container py-4">
         {% block content %}{% endblock %}
-    </div>
+    </main>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
     
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/static/sw.js')
+                    .then(reg => console.log('Service Worker zarejestrowany!', reg.scope))
+                    .catch(err => console.log('Błąd rejestracji SW:', err));
+            });
+        }
+    </script>
+
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    {% block extra_js %}{% endblock %}
+
 </body>
 </html>

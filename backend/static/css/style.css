@@ -1,111 +1,141 @@
+/* Import popularnych czcionek: Poppins (nagłówki) i Open Sans (tekst) */
+@import url('https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,300..800;1,300..800&family=Poppins:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap');
+
 :root {
-    --color-green-main: #4CAF50;
-    --color-green-dark: #388E3C;
-    --color-green-light: #e8f5e9;
-    --color-pink-main: #FF69B4;
-    --color-pink-dark: #C2185B;
-    --color-pink-light: #FCE4EC;
-    --color-blue: #2196F3;
-    --font-fredoka: 'Fredoka', cursive;
-    --font-nunito: 'Nunito', sans-serif;
+    --color-green: #4CAF50;     /* Główny zielony */
+    --color-pink: #E91E63;      /* Główny różowy */
+    --color-bg: #f4f7f6;
+    
+    --font-head: 'Poppins', sans-serif;
+    --font-body: 'Open Sans', sans-serif;
+    
+    --radius-card: 20px;
 }
 
 body {
-    font-family: var(--font-nunito);
-    background-color: #f4f7f6;
+    font-family: var(--font-body);
+    background-color: var(--color-bg);
     color: #333;
-    /* Safe area dla iPhone'ów z notchem */
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: 80px;
 }
 
-/* Typografia */
-.font-fredoka { font-family: var(--font-fredoka); }
-.font-nunito { font-family: var(--font-nunito); }
-
-/* Kolory i Tła */
-.bg-pastel { background-color: #f0f7f4; }
-.bg-green-light { background-color: var(--color-green-light); }
-.bg-pink-light { background-color: var(--color-pink-light); }
-.text-green { color: var(--color-green-main); }
-.text-pink { color: var(--color-pink-main); }
-.text-pink-dark { color: var(--color-pink-dark); }
-.text-blue { color: var(--color-blue); }
-
-.bg-green-gradient { 
-    background: linear-gradient(135deg, var(--color-green-main), var(--color-green-dark)); 
-    color: white; 
-}
-.bg-pink-gradient { 
-    background: linear-gradient(135deg, #FF80AB, #F50057); 
-    color: white; 
+h1, h2, h3, h4, h5, .font-head {
+    font-family: var(--font-head);
 }
 
-/* Karty i Cienie */
-.shadow-soft { box-shadow: 0 8px 20px rgba(0,0,0,0.06); }
-.sensor-card { transition: transform 0.2s; background: white; }
-.sensor-card:hover { transform: translateY(-3px); }
-
-/* Inputy i Formularze */
-.form-control:focus, .form-select:focus {
-    box-shadow: 0 0 0 3px rgba(76, 175, 80, 0.2);
-    border-color: var(--color-green-main);
+/* Nowy Gradient Różowo-Zielony */
+.bg-watermelon {
+    background: linear-gradient(135deg, var(--color-green) 0%, var(--color-pink) 100%);
+    color: white;
 }
-.custom-range::-webkit-slider-thumb {
-    background: var(--color-green-main);
+
+/* Styl Kart */
+.card-custom {
+    border: none;
+    border-radius: var(--radius-card);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.08);
+    overflow: hidden;
+    background: white;
+}
+
+/* Pola formularza */
+.form-control {
+    border-radius: 50px;
+    padding: 12px 20px;
+    border: 1px solid #ddd;
+    background-color: #fcfcfc;
+    font-family: var(--font-body);
+}
+.form-control:focus {
+    box-shadow: 0 0 0 3px rgba(233, 30, 99, 0.15); /* Różowa poświata */
+    border-color: var(--color-pink);
 }
 
 /* Przyciski */
-.btn-green-gradient {
-    background: linear-gradient(135deg, var(--color-green-main), var(--color-green-dark));
+.btn-main {
+    background: var(--color-green);
     color: white;
     border: none;
-    transition: transform 0.2s;
+    border-radius: 50px;
+    padding: 12px 30px;
+    font-weight: 600;
+    font-family: var(--font-head);
+    transition: all 0.3s ease;
+    width: 100%;
 }
-.btn-green-gradient:active { transform: scale(0.97); }
-
-.btn-pink-gradient {
-    background: linear-gradient(135deg, #FF80AB, #F50057);
+.btn-main:hover {
+    background: var(--color-pink); /* Zmiana na różowy po najechaniu */
+    transform: translateY(-2px);
     color: white;
-    border: none;
-    transition: transform 0.2s;
-}
-.btn-pink-gradient:active { transform: scale(0.97); }
-
-.btn-outline-green {
-    border-color: var(--color-green-main);
-    color: var(--color-green-main);
-}
-.btn-outline-green:hover {
-    background-color: var(--color-green-main);
-    color: white;
+    box-shadow: 0 5px 15px rgba(233, 30, 99, 0.3);
 }
 
-/* Galeria i Obrazki */
-.object-fit-cover { object-fit: cover; }
-.zoom-effect { transition: transform 0.3s ease; }
-.gallery-card:hover .zoom-effect { transform: scale(1.05); }
+.text-pink { color: var(--color-pink) !important; }
+.text-green { color: var(--color-green) !important; }
 
-/* Animacje */
-@keyframes wobble {
-    0%, 100% { transform: rotate(0deg); }
-    25% { transform: rotate(-10deg); }
-    75% { transform: rotate(10deg); }
-}
-.wobble-hover:hover { animation: wobble 0.5s ease-in-out; }
-.wobble-animation { animation: wobble 2s infinite ease-in-out; }
-
+/* Animacja wejścia */
 .animate-up {
-    animation: fadeInUp 0.5s ease-out;
+    animation: fadeInUp 0.6s ease-out;
 }
 @keyframes fadeInUp {
-    from { opacity: 0; transform: translateY(20px); }
+    from { opacity: 0; transform: translateY(30px); }
     to { opacity: 1; transform: translateY(0); }
 }
 
-/* Responsywność */
-.min-vh-70 { min-height: 70vh; }
-@media (max-width: 768px) {
-    .nav-pills { overflow-x: auto; flex-wrap: nowrap; padding-bottom: 10px; }
-    .nav-pills .nav-link { white-space: nowrap; }
+/* Reszta stylów (dla dashboardu) */
+.sensor-card { background: white; border-radius: 16px; padding: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); text-align: center; }
+.sensor-icon { font-size: 2rem; margin-bottom: 10px; }
+.sensor-value { font-size: 1.8rem; font-weight: 700; font-family: var(--font-head); }
+.camera-feed-container { border-radius: 16px; overflow: hidden; position: relative; }
+.camera-feed-container img { width: 100%; height: auto; display: block; }
+
+/* --- NAVBAR STYLES --- */
+
+.navbar-custom {
+    background-color: rgba(255, 255, 255, 0.95); /* Lekka przezroczystość */
+    backdrop-filter: blur(10px); /* Efekt rozmycia tła (glassmorphism) */
+    box-shadow: 0 4px 20px rgba(0,0,0,0.03); /* Bardzo delikatny cień */
+    padding: 12px 0;
+}
+
+/* Gradientowy tekst logo */
+.brand-gradient {
+    font-family: var(--font-head);
+    font-weight: 800;
+    font-size: 1.5rem;
+    background: linear-gradient(135deg, var(--color-green) 0%, var(--color-pink) 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    text-transform: uppercase;
+    letter-spacing: -0.5px;
+}
+
+/* Przycisk wylogowania w navbarze */
+.btn-nav-logout {
+    border: 2px solid #eee;
+    color: #666;
+    border-radius: 50px;
+    padding: 6px 20px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: all 0.3s;
+    background: transparent;
+}
+
+.btn-nav-logout:hover {
+    border-color: var(--color-pink);
+    color: var(--color-pink);
+    background-color: #FFF0F5; /* Bardzo jasny róż */
+}
+
+/* Dostosowanie dla mobile */
+@media (max-width: 991px) {
+    .navbar-collapse {
+        background: white;
+        border-radius: 16px;
+        padding: 20px;
+        margin-top: 10px;
+        box-shadow: 0 10px 30px rgba(0,0,0,0.05);
+        border: 1px solid #f0f0f0;
+    }
 }

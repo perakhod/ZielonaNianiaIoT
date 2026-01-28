@@ -2,34 +2,40 @@
 {% block title %}Rejestracja - Zielona Niania{% endblock %}
 
 {% block content %}
-<div class="row justify-content-center align-items-center min-vh-70">
+<div class="row justify-content-center align-items-center" style="min-height: 80vh;">
     <div class="col-12 col-md-6 col-lg-4">
-        <div class="card shadow-lg border-0 rounded-5 overflow-hidden animate-up">
-            <div class="card-header bg-pink-gradient text-white text-center py-5">
-                <i class="fas fa-user-plus fa-4x mb-3"></i>
-                <h2 class="font-fredoka m-0">Dołącz do nas!</h2>
+        
+        <div class="card-custom animate-up">
+            <div class="card-header bg-watermelon text-center py-5 border-0" style="background: linear-gradient(135deg, var(--color-pink) 0%, var(--color-green) 100%);">
+                <h2 class="font-head fw-bold mb-1">Nowe Konto</h2>
+                <p class="mb-0 opacity-75 font-body">Dołącz do nas</p>
             </div>
-            <div class="card-body p-4 p-md-5 bg-white">
+            
+            <div class="card-body p-4 p-md-5">
                 <form method="POST">
-                    <div class="mb-3">
-                        <label class="form-label font-nunito fw-bold text-muted small text-uppercase">Email</label>
-                        <input type="email" name="email" class="form-control bg-light border-0 rounded-pill py-3 px-4" required>
-                    </div>
                     <div class="mb-4">
-                        <label class="form-label font-nunito fw-bold text-muted small text-uppercase">Hasło</label>
-                        <input type="password" name="password" class="form-control bg-light border-0 rounded-pill py-3 px-4" required>
+                        <label class="form-label text-muted small fw-bold ms-3">ADRES EMAIL</label>
+                        <input type="email" name="email" class="form-control" required>
                     </div>
-                    <div class="d-grid">
-                        <button type="submit" class="btn btn-pink-gradient rounded-pill py-3 font-fredoka fs-5 shadow-sm">
-                            Zarejestruj się
-                        </button>
+                    
+                    <div class="mb-4">
+                        <label class="form-label text-muted small fw-bold ms-3">HASŁO</label>
+                        <input type="password" name="password" class="form-control" required>
                     </div>
+                    
+                    <button type="submit" class="btn btn-main mt-2">
+                        Utwórz konto
+                    </button>
                 </form>
+
                 <div class="text-center mt-4">
-                    <a href="/login" class="text-muted text-decoration-none font-nunito small">Masz już konto? Zaloguj się.</a>
+                    <a href="/login" class="text-muted small text-decoration-none">
+                        Masz już konto? <span class="text-green fw-bold">Zaloguj się.</span>
+                    </a>
                 </div>
             </div>
         </div>
+
     </div>
 </div>
 {% endblock %}
