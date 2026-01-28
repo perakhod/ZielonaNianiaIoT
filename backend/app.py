@@ -53,7 +53,7 @@ def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
 
 socketio = create_socketio(app, settings.socketio_cors_origins, _command_sender)
 
-def _start_flush_timer(interval_seconds: int = 300) -> None:
+def _start_flush_timer(interval_seconds: int = 3) -> None:
     def loop() -> None:
         while True:
             time.sleep(interval_seconds)
@@ -229,6 +229,28 @@ def claim_device():
         elif error == "mac_mismatch":
             status = 403
         elif error == "firebase_not_ready":
+            status = 503
+        elif error == "write_failed":
+            status = 500
+        return jsonify({"ok": False, "error": error}), status
+    return jsonify(result)
+
+
+@app.route("/api/register-device", methods=["POST"])
+def register_device():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "invalid_payload"}), 400
+    device_id = payload.get("device_id")
+    mac = payload.get("mac")
+    if not device_id or not mac:
+        return jsonify({"ok": False, "error": "missing_fields"}), 400
+
+    result = firebase_client.register_device(device_id, mac)
+    if not result.get("ok"):
+        error = result.get("error") or "register_failed"
+        status = 400
+        if error == "firebase_not_ready":
             status = 503
         elif error == "write_failed":
             status = 500
