@@ -2,211 +2,210 @@
 
 {% block content %}
 
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-4 gap-3 animate-up">
     <div>
-        <h1 class="text-dark mb-0"><i class="fas fa-leaf text-success me-2"></i>Zielona Niania</h1>
-        <p class="text-muted mb-0 font-body">Panel monitorowania roślin</p>
+        <h1 class="fw-bold text-dark mb-0">Twoje Rośliny</h1>
+        <p class="text-muted font-body mb-0">Zarządzaj inteligentną opieką w czasie rzeczywistym</p>
     </div>
-    <div class="d-flex gap-2">
-        <button onclick="window.location.reload()" class="btn btn-light rounded-circle shadow-sm" style="width: 45px; height: 45px;">
-            <i class="fas fa-sync-alt text-muted"></i>
-        </button>
-    </div>
+    
+    {% if devices %}
+    <button class="btn btn-main px-4 py-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#pairDeviceModal">
+        <i class="fas fa-plus-circle me-2"></i> Dodaj Doniczkę
+    </button>
+    {% endif %}
 </div>
 
 {% if not devices %}
-    <div class="text-center py-5">
-        <div class="bg-white rounded-circle shadow-sm d-inline-flex p-4 mb-4">
-            <i class="fas fa-seedling text-muted fa-4x"></i>
+    <div class="row justify-content-center align-items-center" style="min-height: 60vh;">
+        <div class="col-12 col-md-8 col-lg-6 text-center animate-up">
+            <div class="empty-state-container mb-4">
+                <div class="blob-bg"></div>
+                <i class="fas fa-seedling empty-state-icon"></i>
+            </div>
+            <h2 class="fw-bold text-dark mb-3">Twój ogród czeka na start</h2>
+            <p class="text-muted mb-5 px-md-5">
+                Nie masz jeszcze żadnej doniczki przypisanej do konta. 
+                Podłącz swoją pierwszą "Zieloną Nianię", aby zacząć monitorować zdrowie roślin.
+            </p>
+            
+            <button class="btn btn-main px-5 py-3 shadow-lg fs-5" data-bs-toggle="modal" data-bs-target="#pairDeviceModal">
+                <i class="fas fa-plus-circle me-2"></i> Dodaj pierwszą doniczkę
+            </button>
         </div>
-        <h3 class="font-head text-muted">Brak roślin</h3>
-        <button class="btn btn-primary-custom mt-3" data-bs-toggle="modal" data-bs-target="#pairDeviceModal">
-            Dodaj Doniczkę
-        </button>
     </div>
 {% else %}
 
-<ul class="nav nav-pills mb-4 gap-2 justify-content-center justify-content-md-start" id="pills-tab" role="tablist">
-    {% for dev in devices %}
-    <li class="nav-item" role="presentation">
-        <button class="nav-link rounded-pill font-head px-4 py-2 shadow-sm {% if loop.first %}active{% endif %}" 
-                id="pills-{{ dev.id }}-tab" 
-                data-bs-toggle="pill" 
-                data-bs-target="#pills-{{ dev.id }}" 
-                type="button">
-            {{ dev.name }}
-        </button>
-    </li>
-    {% endfor %}
-</ul>
+    <ul class="nav nav-pills mb-4 gap-2 justify-content-center justify-content-md-start scroll-mobile" id="pills-tab" role="tablist">
+        {% for dev in devices %}
+        <li class="nav-item" role="presentation">
+            <button class="nav-link rounded-pill px-4 py-2 shadow-sm fw-bold {% if loop.first %}active{% endif %}" 
+                    id="pills-{{ dev.id }}-tab" data-bs-toggle="pill" data-bs-target="#pills-{{ dev.id }}" type="button">
+                {{ dev.name }}
+            </button>
+        </li>
+        {% endfor %}
+    </ul>
 
-<div class="tab-content" id="pills-tabContent">
-    {% for dev in devices %}
-    <div class="tab-pane fade {% if loop.first %}show active{% endif %}" id="pills-{{ dev.id }}" role="tabpanel" data-device-id="{{ dev.id }}">
-        
-        <div class="row g-4">
-            <div class="col-lg-5">
-                <div class="camera-feed-container mb-3">
-                    {% if dev.last_capture %}
-                        <img id="img-{{ dev.id }}" src="/captures/{{ dev.last_capture }}" alt="Ostatnie zdjęcie">
-                    {% else %}
-                        <img id="img-{{ dev.id }}" src="https://placehold.co/800x600/e8f5e9/4CAF50?text=Brak+Zdjecia" alt="Placeholder">
-                    {% endif %}
-                    
-                    <div class="camera-overlay">
-                        <span class="badge bg-success bg-opacity-75 backdrop-blur font-body">
-                            <i class="fas fa-wifi me-1"></i> Online
-                        </span>
-                        <button onclick="sendCommand('{{ dev.id }}', 'camera_snapshot')" class="btn btn-light btn-sm rounded-pill font-head fw-bold shadow">
-                            <i class="fas fa-camera text-pink me-1"></i> Zrób fotkę
-                        </button>
+    <div class="tab-content" id="pills-tabContent">
+        {% for dev in devices %}
+        <div class="tab-pane fade {% if loop.first %}show active{% endif %}" id="pills-{{ dev.id }}" role="tabpanel" data-device-id="{{ dev.id }}">
+            
+            <div class="row g-4">
+                <div class="col-lg-5">
+                    <div class="camera-feed-container mb-3 shadow-sm">
+                        {% if dev.last_capture %}
+                            <img id="img-{{ dev.id }}" src="/captures/{{ dev.last_capture }}" class="img-fluid" alt="Ostatnie ujęcie">
+                        {% else %}
+                            <img id="img-{{ dev.id }}" src="https://placehold.co/800x600/f0f0f0/999999?text=Oczekiwanie+na+zdjęcie" class="img-fluid">
+                        {% endif %}
+                        <div class="camera-overlay d-flex justify-content-between align-items-end p-3">
+                            <span class="badge bg-watermelon px-3 py-2 shadow-sm">NA ŻYWO</span>
+                            <button onclick="sendCommand('{{ dev.id }}', 'camera_snapshot')" class="btn btn-light btn-sm rounded-pill fw-bold px-3">
+                                <i class="fas fa-camera me-1 text-pink"></i> Snapshot
+                            </button>
+                        </div>
                     </div>
-                </div>
 
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <h6 class="font-head text-muted m-0">Ostatnie ujęcia</h6>
-                    <a href="/gallery/{{ dev.id }}" class="text-pink text-decoration-none small fw-bold">Zobacz wszystkie</a>
-                </div>
-                <div class="gallery-strip" id="gallery-strip-{{ dev.id }}">
-                    <div class="text-muted small w-100 text-center py-3 bg-white rounded-3">Ładowanie historii...</div>
-                </div>
+                    <h6 class="text-muted fw-bold small mb-2 text-uppercase">Ostatnie zdjęcia</h6>
+                    <div class="gallery-strip mb-4" id="gallery-strip-{{ dev.id }}"></div>
 
-                <div class="bg-white rounded-4 p-4 mt-4 shadow-sm">
-                    <h5 class="font-head mb-3"><i class="fas fa-gamepad text-success me-2"></i>Szybkie Akcje</h5>
-                    <div class="d-grid gap-2">
+                    <div class="card-custom p-4 bg-white border-start border-5 border-pink">
+                        <div class="d-flex align-items-center mb-3">
+                            <i class="fas fa-faucet text-pink fs-4 me-3"></i>
+                            <h5 class="fw-bold m-0">Nawadnianie</h5>
+                        </div>
                         <button onclick="sendCommand('{{ dev.id }}', 'pump', {duration: '{{ dev.config.pump_duration|default(3) }}' })" 
-                                class="btn btn-pink-custom w-100">
-                            <i class="fas fa-tint me-2"></i> Podlej teraz ({{ dev.config.pump_duration|default(3) }}s)
+                                class="btn btn-main w-100 py-3 shadow-sm">
+                            Uruchom pompę ({{ dev.config.pump_duration|default(3) }}s)
                         </button>
                     </div>
                 </div>
-            </div>
 
-            <div class="col-lg-7">
-                
-                <div class="row g-3 mb-4">
-                    <div class="col-6 col-md-4">
-                        <div class="sensor-card">
-                            <div class="sensor-icon text-warning" style="background: #FFF8E1;">
-                                <i class="fas fa-thermometer-half"></i>
+                <div class="col-lg-7">
+                    <div class="row g-3 mb-4">
+                        <div class="col-6 col-md-4">
+                            <div class="sensor-card">
+                                <i class="fas fa-thermometer-half text-warning sensor-icon"></i>
+                                <div class="sensor-value" id="temp-{{ dev.id }}">{{ dev.telemetry.temp }}°C</div>
+                                <div class="sensor-label">Temperatura</div>
                             </div>
-                            <div class="sensor-value" id="temp-{{ dev.id }}">--°C</div>
-                            <div class="sensor-label">Temp.</div>
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <div class="sensor-card">
+                                <i class="fas fa-cloud text-info sensor-icon"></i>
+                                <div class="sensor-value" id="hum-{{ dev.id }}">{{ dev.telemetry.hum }}%</div>
+                                <div class="sensor-label">Wilgotność pow.</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <div class="sensor-card">
+                                <i class="fas fa-lightbulb text-warning sensor-icon"></i>
+                                <div class="sensor-value" id="light-{{ dev.id }}">{{ dev.telemetry.light }} lx</div>
+                                <div class="sensor-label">Oświetlenie</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-6">
+                            <div class="sensor-card border-bottom border-4 border-green" id="card-soil-{{ dev.id }}">
+                                <i class="fas fa-seedling text-green sensor-icon"></i>
+                                <div class="sensor-value" id="soil-{{ dev.id }}">{{ dev.telemetry.soil }}%</div>
+                                <div class="sensor-label">Wilgotność gleby</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-6">
+                            <div class="sensor-card border-bottom border-4 border-primary" id="card-water-{{ dev.id }}">
+                                <i class="fas fa-water text-primary sensor-icon"></i>
+                                <div class="sensor-value" id="water-{{ dev.id }}">{{ dev.telemetry.water }}%</div>
+                                <div class="sensor-label">Poziom wody</div>
+                            </div>
                         </div>
                     </div>
-                    <div class="col-6 col-md-4">
-                        <div class="sensor-card">
-                            <div class="sensor-icon text-info" style="background: #E1F5FE;">
-                                <i class="fas fa-cloud"></i>
-                            </div>
-                            <div class="sensor-value" id="hum-{{ dev.id }}">--%</div>
-                            <div class="sensor-label">Wilg. Pow.</div>
-                        </div>
-                    </div>
-                    <div class="col-6 col-md-4">
-                        <div class="sensor-card">
-                            <div class="sensor-icon text-warning" style="background: #FFFDE7;">
-                                <i class="fas fa-sun"></i>
-                            </div>
-                            <div class="sensor-value" id="light-{{ dev.id }}">-- lx</div>
-                            <div class="sensor-label">Światło</div>
-                        </div>
-                    </div>
-                    <div class="col-6 col-md-6">
-                        <div class="sensor-card" id="card-soil-{{ dev.id }}">
-                            <div class="sensor-icon">
-                                <i class="fas fa-seedling"></i>
-                            </div>
-                            <div class="sensor-value" id="soil-{{ dev.id }}">--%</div>
-                            <div class="sensor-label">Gleba</div>
-                        </div>
-                    </div>
-                    <div class="col-12 col-md-6">
-                        <div class="sensor-card" id="card-water-{{ dev.id }}">
-                            <div class="sensor-icon text-primary" style="background: #E3F2FD;">
-                                <i class="fas fa-glass-water"></i>
-                            </div>
-                            <div class="sensor-value" id="water-{{ dev.id }}">--%</div>
-                            <div class="sensor-label">Zbiornik</div>
-                        </div>
-                    </div>
-                </div>
 
-                <div class="chart-container">
-                    <h5 class="font-head mb-3 ps-2 border-start border-4 border-success">Kondycja Rośliny</h5>
-                    <canvas id="chart-main-{{ dev.id }}" height="250"></canvas>
-                </div>
+                    <div class="card-custom p-4 bg-white mb-4">
+                        <h5 class="fw-bold mb-4 text-green"><i class="fas fa-chart-line me-2"></i>Kondycja Rośliny</h5>
+                        <canvas id="chart-main-{{ dev.id }}" height="250"></canvas>
+                    </div>
 
-                <div class="bg-soft-green rounded-4 p-4 mt-4">
-                    <h4 class="font-head mb-4 text-dark"><i class="fas fa-sliders-h me-2"></i>Konfiguracja Opieki</h4>
-                    
-                    <form action="/device/settings/{{ dev.id }}" method="POST">
-                        <div class="row g-4">
-                            <div class="col-md-6">
-                                <div class="settings-group">
-                                    <label class="font-head mb-2 d-block">Wilgotność Gleby (%)</label>
-                                    <div class="d-flex align-items-center gap-2">
-                                        <div class="form-floating flex-grow-1">
-                                            <input type="number" class="form-control" name="soil_min" placeholder="Min" value="{{ dev.config.soil_min|default(30) }}">
-                                            <label>Minimum (Start)</label>
-                                        </div>
-                                        <span class="text-muted">-</span>
-                                        <div class="form-floating flex-grow-1">
-                                            <input type="number" class="form-control" name="soil_max" placeholder="Max" value="{{ dev.config.soil_max|default(80) }}">
-                                            <label>Maksimum</label>
-                                        </div>
-                                    </div>
-                                    <small class="text-muted mt-2 d-block lh-sm">Pompa włączy się poniżej Min i wyłączy powyżej Max.</small>
-                                </div>
-                            </div>
-
-                            <div class="col-md-6">
-                                <div class="settings-group pink-border">
-                                    <label class="font-head mb-2 d-block text-pink">Alarm Wody w Zbiorniku (%)</label>
-                                    <div class="d-flex align-items-center gap-2">
-                                        <div class="form-floating flex-grow-1">
-                                            <input type="number" class="form-control" name="water_min_alert" placeholder="Min" value="{{ dev.config.water_min_alert|default(10) }}">
-                                            <label>Alarm poniżej</label>
-                                        </div>
-                                    </div>
-                                    <small class="text-muted mt-2 d-block lh-sm">Otrzymasz powiadomienie, gdy wody będzie za mało.</small>
-                                </div>
-                            </div>
-
-                            <div class="col-12">
-                                <div class="bg-white rounded-4 p-3 border">
-                                    <div class="row align-items-center">
-                                        <div class="col-md-4">
-                                            <label class="font-head mb-0">Codzienne zdjęcie o:</label>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <select class="form-select text-center fw-bold" name="photo_hour">
-                                                {% for i in range(24) %}
-                                                <option value="{{ i }}" {% if dev.config.photo_hour|default(12) == i %}selected{% endif %}>
-                                                    {{ "%02d"|format(i) }}:00
-                                                </option>
-                                                {% endfor %}
-                                            </select>
-                                        </div>
-                                        <div class="col-md-4 text-center text-md-end mt-3 mt-md-0">
-                                            <button type="submit" class="btn btn-primary-custom px-4">Zapisz Zmiany</button>
-                                        </div>
+                    <div class="card-custom p-4 bg-white shadow-sm">
+                        <h5 class="fw-bold mb-4"><i class="fas fa-cog me-2 text-muted"></i>Ustawienia Opieki</h5>
+                        <form action="/device/settings/{{ dev.id }}" method="POST">
+                            <div class="row g-3">
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-bold text-muted">WILGOTNOŚĆ GLEBY (%)</label>
+                                    <div class="input-group">
+                                        <input type="number" name="soil_min" class="form-control" placeholder="Min" value="{{ dev.config.soil_min|default(30) }}">
+                                        <span class="input-group-text">do</span>
+                                        <input type="number" name="soil_max" class="form-control" placeholder="Max" value="{{ dev.config.soil_max|default(80) }}">
                                     </div>
                                 </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-bold text-muted">ALARM WODY (%)</label>
+                                    <input type="number" name="water_min_alert" class="form-control" value="{{ dev.config.water_min_alert|default(10) }}">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-bold text-muted">GODZINA ZDJĘCIA</label>
+                                    <select name="photo_hour" class="form-select">
+                                        {% for h in range(24) %}
+                                        <option value="{{ h }}" {% if dev.config.photo_hour|default(12) == h %}selected{% endif %}>{{ "%02d"|format(h) }}:00</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-bold text-muted">CZAS POMPY (S)</label>
+                                    <input type="number" name="pump_duration" class="form-control" value="{{ dev.config.pump_duration|default(3) }}">
+                                </div>
+                                <div class="col-12 mt-4">
+                                    <button type="submit" class="btn btn-main w-100 py-3">Zapisz Ustawienia</button>
+                                </div>
                             </div>
-                        </div>
-                    </form>
+                        </form>
+                    </div>
                 </div>
-
             </div>
         </div>
-
+        {% endfor %}
     </div>
-    {% endfor %}
-</div>
-
 {% endif %}
 
-{% include 'partials/pair_modal.html' ignore missing %}
+<div class="modal fade" id="pairDeviceModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 rounded-4 shadow-lg overflow-hidden">
+            <div class="bg-watermelon p-4 text-center text-white border-0">
+                <i class="fas fa-plus-circle fs-1 mb-2"></i>
+                <h4 class="fw-bold mb-0">Nowa Doniczka</h4>
+            </div>
+            <div class="modal-body p-4">
+                <form action="/device/pair" method="POST">
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold text-muted">NAZWA (NP. FIKUS)</label>
+                        <input type="text" name="device_name" class="form-control" required>
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label small fw-bold text-muted">ID URZĄDZENIA (MAC)</label>
+                        <div class="input-group">
+                            <input type="text" id="device-id-input" name="device_id" class="form-control" required>
+
+                            <!-- ✅ NOWE: UUID-y BLE w data-* (JS w app.js je odczytuje) -->
+                            <button
+                                type="button"
+                                id="btn-ble-device-id"
+                                class="btn btn-outline-success"
+                                data-ble-service-uuid="0000ffff-0000-1000-8000-00805f9b34fb"
+                                data-ble-mac-char-uuid="0000ff01-0000-1000-8000-00805f9b34fb"
+                                title="Odczytaj MAC z BLE"
+                            >
+                                <i class="fas fa-bluetooth"></i>
+                            </button>
+                        </div>
+                        <small class="text-muted d-block mt-2">
+                            Kliknij ikonę Bluetooth, aby automatycznie odczytać MAC z urządzenia.
+                            (Wymagane: Chrome/Edge + HTTPS lub localhost)
+                        </small>
+                    </div>
+                    <button type="submit" class="btn btn-main w-100 py-3">Połącz urządzenie</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
 
 {% endblock %}
