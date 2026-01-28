@@ -13,17 +13,21 @@ from firebase_admin import credentials, firestore, storage, auth
 
 from config import Settings
 
+
 class FirebaseClient:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._ready = False
         self._db: Optional[firestore.Client] = None
         self._bucket: Optional[Any] = None
+
         self._buffer: list[Dict[str, Any]] = []
         self._buffer_lock = threading.Lock()
+
         self._owner_cache_path = os.path.join(os.path.dirname(__file__), "owner_cache.json")
         self._owner_cache: Dict[str, str] = {}
         self._owner_cache_lock = threading.Lock()
+
         self._init_app()
         self._load_owner_cache()
 
@@ -32,33 +36,36 @@ class FirebaseClient:
         return self._ready
 
     def _init_app(self) -> None:
+        # Jeśli app już zainicjalizowany (np. reloader / testy)
         if firebase_admin._apps:
-            self._db = firestore.client(database_id='data')
+            self._db = firestore.client(database_id="data")
             if self._settings.firebase_storage_bucket:
                 self._bucket = storage.bucket()
             self._ready = True
             return
-        
+
         if not os.path.exists(self._settings.firebase_credentials):
             print(f"[Firebase] Brak pliku klucza: {self._settings.firebase_credentials}")
             return
-            
+
         cred = credentials.Certificate(self._settings.firebase_credentials)
         options: Dict[str, Any] = {}
         if self._settings.firebase_storage_bucket:
             options["storageBucket"] = self._settings.firebase_storage_bucket
-        
+
         if options:
             firebase_admin.initialize_app(cred, options)
         else:
             firebase_admin.initialize_app(cred)
-            
-        self._db = firestore.client(database_id='data')
+
+        self._db = firestore.client(database_id="data")
         if self._settings.firebase_storage_bucket:
             self._bucket = storage.bucket()
         self._ready = True
 
-    # --- NOWE METODY AUTORYZACJI ---
+    # ---------------------------
+    # AUTH (Firebase Auth)
+    # ---------------------------
 
     def create_user(self, email: str, password: str) -> Dict[str, Any]:
         """Tworzy użytkownika w Firebase Auth używając Admin SDK."""
@@ -76,21 +83,21 @@ class FirebaseClient:
         """
         api_key = self._settings.firebase_web_api_key
         request_url = f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={api_key}"
-        
+
         payload = {"email": email, "password": password, "returnSecureToken": True}
         try:
-            r = requests.post(request_url, json=payload)
+            r = requests.post(request_url, json=payload, timeout=10)
             data = r.json()
-            
+
             if "error" in data:
                 error_msg = data["error"].get("message", "Unknown error")
                 return {"ok": False, "error": error_msg}
-                
+
             return {
-                "ok": True, 
-                "uid": data["localId"], 
-                "email": data["email"], 
-                "idToken": data["idToken"] # Token sesji (opcjonalnie do użycia)
+                "ok": True,
+                "uid": data["localId"],
+                "email": data["email"],
+                "idToken": data.get("idToken"),
             }
         except Exception as e:
             return {"ok": False, "error": str(e)}
@@ -103,7 +110,9 @@ class FirebaseClient:
         except Exception:
             return None
 
-    # --- ISTNIEJĄCE METODY ---
+    # ---------------------------
+    # Helpers: MAC / owner cache
+    # ---------------------------
 
     def _normalize_mac(self, mac: Optional[str]) -> Optional[str]:
         if not mac:
@@ -124,9 +133,7 @@ class FirebaseClient:
             with open(self._owner_cache_path, "r", encoding="utf-8") as handle:
                 data = json.load(handle)
             if isinstance(data, dict):
-                self._owner_cache = {
-                    str(k): str(v) for k, v in data.items() if k and v
-                }
+                self._owner_cache = {str(k): str(v) for k, v in data.items() if k and v}
         except Exception:
             return
 
@@ -152,6 +159,18 @@ class FirebaseClient:
         with self._owner_cache_lock:
             return self._owner_cache.get(device_id)
 
+    def _clear_cached_owner(self, device_id: str) -> None:
+        if not device_id:
+            return
+        with self._owner_cache_lock:
+            if device_id in self._owner_cache:
+                self._owner_cache.pop(device_id, None)
+                self._persist_owner_cache()
+
+    # ---------------------------
+    # Messages buffering / saving
+    # ---------------------------
+
     def _bucket_for_category(self, category: str) -> str:
         if category in {"camera_meta", "camera_chunk"}:
             return "camera"
@@ -176,14 +195,17 @@ class FirebaseClient:
     def flush_messages(self) -> int:
         if not self._ready or not self._db:
             return 0
+
         with self._buffer_lock:
             if not self._buffer:
                 return 0
             messages = list(self._buffer)
             self._buffer.clear()
 
+        # Pobierz ownerów dla device_ids, żeby nie pytać per message
         device_ids = {msg.get("device_id") for msg in messages if msg.get("device_id")}
         owner_map: Dict[str, Optional[str]] = {}
+
         if device_ids:
             try:
                 refs = [self._db.collection("devices").document(did) for did in device_ids]
@@ -198,15 +220,18 @@ class FirebaseClient:
                 owner_map = {}
 
         batch = self._db.batch()
+        written = 0
+
         for message in messages:
             device_id = message.get("device_id") or "unknown"
             owner_id = owner_map.get(device_id) or self._get_cached_owner(device_id)
             if not owner_id:
                 continue
+
             category = message.get("category") or "unknown"
             bucket = self._bucket_for_category(category)
-            
-            # Zapisz w historii urządzenia
+
+            # Historia urządzenia per user
             doc_ref = (
                 self._db.collection("users")
                 .document(owner_id)
@@ -216,33 +241,23 @@ class FirebaseClient:
                 .document()
             )
             batch.set(doc_ref, message)
-            
-            # Opcjonalnie: Zaktualizuj stan bieżący urządzenia (żeby widzieć last_seen)
+            written += 1
+
+            # last_seen w devices (opcjonalnie)
             if category == "telemetry":
                 device_ref = self._db.collection("devices").document(device_id)
-                # Używamy set z merge=True, żeby nie nadpisać owner_id
                 batch.set(device_ref, {"last_seen": firestore.SERVER_TIMESTAMP}, merge=True)
 
         try:
             batch.commit()
-            return len(messages)
+            return written
         except Exception as e:
             print(f"[Firebase] Błąd zapisu batcha: {e}")
             return 0
 
-    def push_capture(self, capture: Dict[str, Any]) -> None:
-        if not self._ready or not self._db:
-            return
-        device_id = capture.get("device_id") or "unknown"
-        try:
-            (
-                self._db.collection("devices")
-                .document(device_id)
-                .collection("camera_captures")
-                .add(capture)
-            )
-        except Exception:
-            return
+    # ---------------------------
+    # Uploads
+    # ---------------------------
 
     def upload_file(
         self,
@@ -254,11 +269,11 @@ class FirebaseClient:
     ) -> Optional[Dict[str, Any]]:
         if not self._ready or not self._bucket or not self._db:
             return None
+
         timestamp = int(time.time())
         safe_name = filename or "upload.bin"
-        # Ścieżka w chmurze: uploads/USER_ID/DEVICE_ID/plik.jpg
         path = f"uploads/{owner_id or 'anon'}/{device_id or 'unknown'}/{timestamp}_{safe_name}"
-        
+
         blob = self._bucket.blob(path)
         try:
             blob.upload_from_file(file_stream, content_type=content_type)
@@ -266,7 +281,7 @@ class FirebaseClient:
         except Exception as e:
             print(f"[Upload] Błąd: {e}")
             return None
-            
+
         url = blob.public_url
         payload = {
             "url": url,
@@ -276,71 +291,87 @@ class FirebaseClient:
             "owner_id": owner_id,
             "uploaded_at": firestore.SERVER_TIMESTAMP,
         }
+
         try:
             self._db.collection("uploads").add(payload)
         except Exception:
-            return None
+            # upload OK, ale log w DB nie wyszedł — zwracamy payload
+            pass
+
         return payload
+
+    # ---------------------------
+    # Devices: claim / unclaim / list
+    # ---------------------------
 
     def claim_device(self, device_id: str, mac: str, owner_id: str) -> Dict[str, Any]:
         if not self._ready or not self._db:
             return {"ok": False, "error": "firebase_not_ready"}
-        
-        # Tutaj upraszczamy na potrzeby hackathonu:
-        # Jeśli urządzenie nie istnieje w bazie, tworzymy je i przypisujemy.
-        # Jeśli istnieje - nadpisujemy właściciela (przejęcie).
-        
+
         doc_ref = self._db.collection("devices").document(device_id)
-        
+
         try:
             doc_ref.set(
                 {
-                    "owner_id": owner_id, 
+                    "owner_id": owner_id,
                     "claimed_at": firestore.SERVER_TIMESTAMP,
                     "mac": mac,
-                    "name": device_id # Domyślna nazwa
+                    "name": device_id,  # domyślna nazwa
                 },
-                merge=True, # Ważne: nie kasuje historii pomiarów (podkolekcji)
-            )
-        except Exception:
-            return {"ok": False, "error": "write_failed"}
-        return {"ok": True, "device_id": device_id, "owner_id": owner_id}
-
-    def register_device(self, device_id: str, mac: str) -> Dict[str, Any]:
-        if not self._ready or not self._db:
-            return {"ok": False, "error": "firebase_not_ready"}
-        normalized = self._normalize_mac(mac)
-        if not normalized:
-            return {"ok": False, "error": "invalid_mac"}
-        doc_ref = self._db.collection("devices").document(device_id)
-        snapshot = doc_ref.get()
-        if not snapshot.exists:
-            return {"ok": False, "error": "device_not_found"}
-        data = snapshot.to_dict() or {}
-        stored = self._normalize_mac(data.get("mac"))
-        if not stored:
-            return {"ok": False, "error": "mac_missing"}
-        if stored != normalized:
-            return {"ok": False, "error": "mac_mismatch"}
-        try:
-            doc_ref.set(
-                {"owner_id": owner_id, "claimed_at": firestore.SERVER_TIMESTAMP},
                 merge=True,
             )
-        except Exception as e:
-            return {"ok": False, "error": str(e)}
-            
-        self._set_cached_owner(device_id, owner_id)
+            self._set_cached_owner(device_id, owner_id)
+        except Exception:
+            return {"ok": False, "error": "write_failed"}
+
         return {"ok": True, "device_id": device_id, "owner_id": owner_id}
 
-    def register_device(self, device_id: str, mac: str) -> Dict[str, Any]:
+    def unclaim_device(self, device_id: str, owner_id: str) -> Dict[str, Any]:
+        """
+        Usunięcie doniczki z konta = odpięcie owner_id.
+        Nie kasujemy całych subkolekcji (na hackathon to jest najlepsze / najbezpieczniejsze).
+        """
         if not self._ready or not self._db:
             return {"ok": False, "error": "firebase_not_ready"}
+        if not device_id or not owner_id:
+            return {"ok": False, "error": "missing_params"}
+
+        doc_ref = self._db.collection("devices").document(device_id)
+        try:
+            snap = doc_ref.get()
+            if not snap.exists:
+                return {"ok": False, "error": "device_not_found"}
+
+            data = snap.to_dict() or {}
+            if data.get("owner_id") != owner_id:
+                return {"ok": False, "error": "not_owner"}
+
+            doc_ref.update(
+                {
+                    "owner_id": firestore.DELETE_FIELD,
+                    "claimed_at": firestore.DELETE_FIELD,
+                }
+            )
+            self._clear_cached_owner(device_id)
+            return {"ok": True, "device_id": device_id}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def register_device(self, device_id: str, mac: str) -> Dict[str, Any]:
+        """
+        Rejestracja urządzenia (np. fabrycznie / provisioning).
+        W tej wersji tylko zapisuje MAC (normalized) i znacznik registered_at.
+        """
+        if not self._ready or not self._db:
+            return {"ok": False, "error": "firebase_not_ready"}
+
+        if not device_id:
+            return {"ok": False, "error": "missing_device_id"}
+
         normalized = self._normalize_mac(mac)
         if not normalized:
             return {"ok": False, "error": "invalid_mac"}
-        if not device_id:
-            return {"ok": False, "error": "missing_device_id"}
+
         doc_ref = self._db.collection("devices").document(device_id)
         try:
             doc_ref.set(
@@ -349,11 +380,13 @@ class FirebaseClient:
             )
         except Exception:
             return {"ok": False, "error": "write_failed"}
+
         return {"ok": True, "device_id": device_id, "mac": normalized}
 
     def list_devices_for_owner(self, owner_id: str) -> list[Dict[str, Any]]:
         if not self._ready or not self._db or not owner_id:
             return []
+
         devices: list[Dict[str, Any]] = []
         try:
             docs = (
@@ -369,9 +402,11 @@ class FirebaseClient:
                         "name": data.get("name") or doc.id,
                         "config": data.get("config") or {},
                         "last_seen": data.get("last_seen"),
+                        "last_capture": data.get("last_capture"),
                     }
                 )
         except Exception as e:
             print(f"[List Devices] Error: {e}")
             return []
+
         return devices
