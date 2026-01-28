@@ -195,7 +195,6 @@ static void IRAM_ATTR button_isr(void *arg)
     (void)arg;
     s_button_isr_count++;
     button_pressed = true;
-    button_isr_count++;
 }
 
 static void gpio_init_all(void)

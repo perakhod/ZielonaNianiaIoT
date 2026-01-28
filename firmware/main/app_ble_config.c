@@ -15,6 +15,7 @@
 #include "esp_gatt_common_api.h"
 
 #include "app_config.h"
+#include "app_mqtt.h"
 
 static const char *TAG = "BLE_CFG";
 
@@ -26,6 +27,7 @@ static const char *TAG = "BLE_CFG";
 #define WIFI_SSID_CHAR_UUID            0xFFF1
 #define WIFI_PASSWORD_CHAR_UUID        0xFFF2
 #define WIFI_APPLY_CHAR_UUID           0xFFF3
+#define WIFI_DEVICE_ID_CHAR_UUID       0xFFF4
 
 // 5 minutes
 #define BLE_CONFIG_TIMEOUT_MS 300000
@@ -44,6 +46,9 @@ enum {
     IDX_CHAR_APPLY_DECL,
     IDX_CHAR_APPLY_VAL,
     IDX_CHAR_APPLY_DESC,
+    IDX_CHAR_DEVICE_ID_DECL,
+    IDX_CHAR_DEVICE_ID_VAL,
+    IDX_CHAR_DEVICE_ID_DESC,
     IDX_NB,
 };
 
@@ -73,6 +78,7 @@ static uint16_t uuid_service = WIFI_SETUP_SERVICE_UUID;
 static uint16_t uuid_ssid    = WIFI_SSID_CHAR_UUID;
 static uint16_t uuid_pass    = WIFI_PASSWORD_CHAR_UUID;
 static uint16_t uuid_apply   = WIFI_APPLY_CHAR_UUID;
+static uint16_t uuid_device_id = WIFI_DEVICE_ID_CHAR_UUID;
 
 static const uint16_t uuid_primary_service = ESP_GATT_UUID_PRI_SERVICE;
 static const uint16_t uuid_char_decl      = ESP_GATT_UUID_CHAR_DECLARE;
@@ -85,15 +91,18 @@ static const uint16_t uuid_char_user_desc = 0x2901;
 // APPLY is WRITE-only
 static const uint8_t prop_ssid_rw = ESP_GATT_CHAR_PROP_BIT_READ | ESP_GATT_CHAR_PROP_BIT_WRITE;
 static const uint8_t prop_w       = ESP_GATT_CHAR_PROP_BIT_WRITE;
+static const uint8_t prop_r       = ESP_GATT_CHAR_PROP_BIT_READ;
 
 // Plain-language labels shown via descriptor 0x2901
 static const uint8_t ssid_desc[]  = "Wi-Fi network name (SSID)";
 static const uint8_t pass_desc[]  = "Wi-Fi password (write only)";
 static const uint8_t apply_desc[] = "Apply / save Wi-Fi settings";
+static const uint8_t device_id_desc[] = "Device MAC (read-only)";
 
 static uint8_t ssid_val[APP_CONFIG_MAX_SSID_LEN + 1];
 static uint8_t pass_val[APP_CONFIG_MAX_PASS_LEN + 1];
 static uint8_t apply_val[1];
+static uint8_t device_id_val[18];
 
 static const esp_gatts_attr_db_t gatt_db[IDX_NB] = {
     [IDX_SVC] = {
@@ -152,6 +161,23 @@ static const esp_gatts_attr_db_t gatt_db[IDX_NB] = {
           ESP_GATT_PERM_READ,
           sizeof(apply_desc) - 1, sizeof(apply_desc) - 1, (uint8_t *)apply_desc }
     },
+
+    [IDX_CHAR_DEVICE_ID_DECL] = {
+        { ESP_GATT_AUTO_RSP },
+        { ESP_UUID_LEN_16, (uint8_t *)&uuid_char_decl,
+          ESP_GATT_PERM_READ, sizeof(uint8_t), sizeof(uint8_t), (uint8_t *)&prop_r }
+    },
+    [IDX_CHAR_DEVICE_ID_VAL] = {
+        { ESP_GATT_AUTO_RSP },
+        { ESP_UUID_LEN_16, (uint8_t *)&uuid_device_id,
+          ESP_GATT_PERM_READ, sizeof(device_id_val), 0, device_id_val }
+    },
+    [IDX_CHAR_DEVICE_ID_DESC] = {
+        { ESP_GATT_AUTO_RSP },
+        { ESP_UUID_LEN_16, (uint8_t *)&uuid_char_user_desc,
+          ESP_GATT_PERM_READ,
+          sizeof(device_id_desc) - 1, sizeof(device_id_desc) - 1, (uint8_t *)device_id_desc }
+    },
 };
 
 static esp_ble_adv_params_t adv_params = {
@@ -188,6 +214,23 @@ static void start_adv_if_ready(void)
         esp_ble_gap_start_advertising(&adv_params);
     } else {
         esp_ble_gap_config_adv_data(&adv_data);
+    }
+}
+
+static void update_device_id_value(void)
+{
+    const char *device_id = mqtt_get_device_id();
+    if (!device_id) return;
+    size_t len = strnlen(device_id, sizeof(device_id_val) - 1);
+    memset(device_id_val, 0, sizeof(device_id_val));
+    memcpy(device_id_val, device_id, len);
+
+    if (s_handle_table[IDX_CHAR_DEVICE_ID_VAL]) {
+        esp_ble_gatts_set_attr_value(
+            s_handle_table[IDX_CHAR_DEVICE_ID_VAL],
+            len,
+            device_id_val
+        );
     }
 }
 
@@ -326,6 +369,7 @@ static void gatts_cb(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble
                 param->add_attr_tab.num_handle == IDX_NB) {
                 memcpy(s_handle_table, param->add_attr_tab.handles, sizeof(s_handle_table));
                 esp_ble_gatts_start_service(s_handle_table[IDX_SVC]);
+                update_device_id_value();
             }
             break;
 
@@ -417,6 +461,7 @@ void ble_config_start(void)
     app_led_set_ble_mode(true);
 
     ESP_LOGI(TAG, "BLE config ON (%d ms)", BLE_CONFIG_TIMEOUT_MS);
+    update_device_id_value();
     start_wait_window();
 }
 
