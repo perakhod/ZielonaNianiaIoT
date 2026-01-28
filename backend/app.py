@@ -4,8 +4,12 @@ import os
 from typing import Any, Dict
 from datetime import timedelta
 
-from flask import Flask, jsonify, request, render_template, send_from_directory, redirect, url_for, flash, session
+from flask import (
+    Flask, jsonify, request, render_template, send_from_directory,
+    redirect, url_for, flash, session, send_file, make_response
+)
 from werkzeug.utils import secure_filename
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
 
 # Importy modułów projektu
@@ -22,9 +26,15 @@ settings = get_settings()
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "sekretny_klucz_zmien_go_na_produkcji")
 
-# Konfiguracja sesji i ciasteczek
+# ---- ProxyFix (ngrok/reverse proxy) ----
+# Dzięki temu Flask widzi poprawnie HTTPS i host (X-Forwarded-Proto/Host).
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+
+# ---- Sesje/cookies ----
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = False  # True jeśli HTTPS
+# Pod ngrok masz HTTPS — ustawiamy Secure dynamicznie, żeby lokalnie nie blokować.
+# Jeśli wchodzisz przez https://....ngrok... => request.is_secure True.
+app.config["SESSION_COOKIE_SECURE"] = True
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
 
 # --- KONFIGURACJA FLASK-LOGIN ---
@@ -35,7 +45,6 @@ login_manager.login_message = "Zaloguj się, aby uzyskać dostęp."
 login_manager.login_message_category = "warning"
 
 firebase_client = FirebaseClient(settings)
-
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -51,10 +60,8 @@ def load_user(user_id):
 
 # --- OBSŁUGA STANU URZĄDZEŃ (MEMORY STATE) ---
 mqtt_client_ref: Any = None
-
 device_state: Dict[str, Dict[str, Any]] = {}
 device_state_lock = threading.Lock()
-
 
 def _update_device_state(device_id: str, message: Dict[str, Any]) -> None:
     if not device_id:
@@ -69,14 +76,12 @@ def _update_device_state(device_id: str, message: Dict[str, Any]) -> None:
                 sensor_type = message.get("topic", "").split("/")[-1]
                 entry[sensor_type] = parsed["value"]
 
-
 def _set_last_capture(device_id: str, filename: str) -> None:
     if not device_id or not filename:
         return
     with device_state_lock:
         entry = device_state.setdefault(device_id, {})
         entry["last_capture"] = filename
-
 
 def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
     if not mqtt_client_ref:
@@ -86,7 +91,6 @@ def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
         return True
     except Exception:
         return False
-
 
 # Inicjalizacja Socket.IO
 socketio = create_socketio(app, settings.socketio_cors_origins, _command_sender)
@@ -111,18 +115,14 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
     message = build_message(topic, payload)
     device_id = message.get("device_id")
 
-    # 1. Aktualizuj stan w RAM
     _update_device_state(device_id, message)
 
-    # 2. Emit do frontendu
     socketio.emit("mqtt_message", message)
     if device_id:
         socketio.emit("device_message", message, room=device_id)
 
-    # 3. Buforuj do zapisu w Firebase
     firebase_client.buffer_message(message)
 
-    # 4. Kamera
     parsed = message.get("parsed")
     category = message.get("category")
     capture = None
@@ -140,7 +140,6 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
         if device_id and capture.get("filename"):
             _set_last_capture(device_id, capture["filename"])
 
-            # Upload do storage (opcjonalnie)
             if capture.get("path"):
                 try:
                     with open(capture["path"], "rb") as handle:
@@ -149,25 +148,38 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
                             capture["filename"],
                             "image/jpeg",
                             device_id,
-                            None,  # owner_id uzupełni się z cache jeśli masz
+                            None,
                         )
                 except Exception as e:
                     print(f"Błąd uploadu: {e}")
 
 
-# --- ROUTING ---
+# --- PWA / SERVICE WORKER W ROOT SCOPE ---
+@app.route("/sw.js")
+def service_worker():
+    # serwujemy plik SW z /static, ale pod adresem /sw.js (root)
+    resp = make_response(send_file(os.path.join("static", "sw.js")))
+    resp.headers["Content-Type"] = "application/javascript"
+    # SW nie powinien być cache'owany agresywnie, bo nie będzie się aktualizował
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
+
+# --- ROUTING ---
 @app.route("/")
 def index():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard_page"))
     return redirect(url_for("login_page"))
 
-
 @app.route("/login", methods=["GET", "POST"])
 def login_page():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard_page"))
+
+    # dynamicznie ustaw cookie secure w zależności od protokołu
+    # (ngrok https => True, localhost http => False)
+    app.config["SESSION_COOKIE_SECURE"] = bool(request.is_secure)
 
     if request.method == "POST":
         email = request.form.get("email")
@@ -189,7 +201,6 @@ def login_page():
 
     return render_template("login.html")
 
-
 @app.route("/logout")
 @login_required
 def logout():
@@ -198,11 +209,12 @@ def logout():
     flash("Wylogowano pomyślnie.", "info")
     return redirect(url_for("login_page"))
 
-
 @app.route("/register", methods=["GET", "POST"])
 def register():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard_page"))
+
+    app.config["SESSION_COOKIE_SECURE"] = bool(request.is_secure)
 
     if request.method == "POST":
         email = request.form.get("email")
@@ -222,18 +234,14 @@ def register():
 
     return render_template("register.html")
 
-
 @app.route("/dashboard")
 @login_required
 def dashboard_page():
-    # 1. Pobierz urządzenia z bazy
     devices = firebase_client.list_devices_for_owner(current_user.id)
 
-    # 2. Snapshot stanu z RAM
     with device_state_lock:
         state_snapshot = {k: dict(v) for k, v in device_state.items()}
 
-    # 3. Merge
     for dev in devices:
         did = dev.get("id")
         live_data = state_snapshot.get(did, {})
@@ -251,7 +259,6 @@ def dashboard_page():
 
     return render_template("dashboard.html", devices=devices, user=current_user)
 
-
 @app.route("/captures/<path:filename>")
 @login_required
 def serve_capture(filename):
@@ -259,19 +266,16 @@ def serve_capture(filename):
 
 
 # --- URZĄDZENIA I USTAWIENIA ---
-
 @app.route("/device/pair", methods=["POST"])
 @login_required
 def pair_device():
     dev_name = request.form.get("device_name")
     device_id = request.form.get("device_id")
 
-    fake_mac = device_id  # demo/hackathon: device_id = mac
-
+    fake_mac = device_id
     result = firebase_client.claim_device(device_id, fake_mac, current_user.id)
 
     if result["ok"]:
-        # Zapisz przyjazną nazwę
         try:
             firebase_client._db.collection("devices").document(device_id).update({"name": dev_name})
         except Exception:
@@ -281,22 +285,6 @@ def pair_device():
         flash(f"Błąd dodawania: {result.get('error')}", "danger")
 
     return redirect(url_for("dashboard_page"))
-
-
-@app.route("/device/delete/<device_id>", methods=["POST"])
-@login_required
-def delete_device(device_id):
-    result = firebase_client.unclaim_device(device_id, current_user.id)
-    if result.get("ok"):
-        flash("Doniczka została usunięta z Twojego konta.", "info")
-    else:
-        err = result.get("error", "unknown_error")
-        if err == "not_owner":
-            flash("Nie masz uprawnień do usunięcia tej doniczki.", "danger")
-        else:
-            flash(f"Nie udało się usunąć doniczki: {err}", "danger")
-    return redirect(url_for("dashboard_page"))
-
 
 @app.route("/device/settings/<device_id>", methods=["POST"])
 @login_required
@@ -310,14 +298,12 @@ def update_settings(device_id):
             "water_min_alert": int(request.form.get("water_min_alert", 10)),
         }
 
-        # 1) MQTT
         if mqtt_client_ref:
             publish_command(mqtt_client_ref, device_id, {"type": "config", "config": config})
             flash("Ustawienia wysłane do urządzenia.", "success")
         else:
             flash("Błąd połączenia MQTT - ustawienia zapisane tylko w bazie.", "warning")
 
-        # 2) Firestore
         if firebase_client.ready and firebase_client._db:
             firebase_client._db.collection("devices").document(device_id).update({"config": config})
 
@@ -327,7 +313,6 @@ def update_settings(device_id):
         flash(f"Wystąpił błąd: {str(e)}", "danger")
 
     return redirect(url_for("dashboard_page"))
-
 
 @app.route("/gallery/<device_id>")
 @login_required
@@ -353,11 +338,9 @@ def gallery(device_id):
 
 
 # --- API ---
-
 @app.route("/healthz", methods=["GET"])
 def healthz():
     return jsonify({"status": "ok", "mqtt": mqtt_client_ref is not None})
-
 
 @app.route("/api/claim-device", methods=["POST"])
 @login_required
@@ -371,7 +354,6 @@ def claim_device_api():
 
     result = firebase_client.claim_device(device_id, mac, current_user.id)
     return jsonify(result)
-
 
 @app.route("/upload", methods=["POST"])
 def upload_file():
