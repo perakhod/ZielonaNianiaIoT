@@ -4,6 +4,7 @@
 user <user_hash_hex>
 topic readwrite devices/<device_token_1>/#
 topic readwrite devices/<device_token_2>/#
+# example (token = MAC): topic readwrite devices/80B54EC6A5FC/#
 
 user <another_user_hash_hex>
 topic readwrite devices/<device_token_3>/#

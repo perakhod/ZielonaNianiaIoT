@@ -1,5 +1,4 @@
-const CACHE_NAME = "zielona-niania-v3";
-
+const CACHE_NAME = 'zielona-niania-v4'; // bump to force cache refresh
 const ASSETS_TO_CACHE = [
   "/static/css/style.css",
   "/static/js/app.js",

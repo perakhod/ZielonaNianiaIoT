@@ -57,7 +57,7 @@ def get_settings() -> Settings:
         mqtt_port=_env_int("MQTT_PORT", 1883),
         mqtt_user=os.getenv("MQTT_USER", "b4ad95e3decba61fb2f13bdd7f360fff7ce009e833eece72ba4587c59812cee6"),
         mqtt_pass=os.getenv("MQTT_PASS", "iot2026"),
-        device_token=os.getenv("DEVICE_TOKEN", "cdcf7c4a217ddcbf25f962343196d5cb"),
+        device_token=os.getenv("DEVICE_TOKEN", "80B54EC6A5FC"),
         
         firebase_credentials=os.getenv("FIREBASE_CREDENTIALS", "firebase-service-account.json"),
         firebase_storage_bucket=os.getenv("FIREBASE_STORAGE_BUCKET", ""),

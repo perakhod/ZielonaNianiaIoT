@@ -1,6 +1,7 @@
 import threading
 import time
 import os
+import re
 from typing import Any, Dict
 from datetime import timedelta
 
@@ -17,7 +18,7 @@ from camera_handler import handle_camera_chunk, handle_camera_meta
 from config import get_settings
 from firebase_client import FirebaseClient
 from models import build_message
-from mqtt_client import publish_command, start_mqtt
+from mqtt_client import publish_command, start_mqtt, subscribe_device_topics
 from socketio_server import create_socketio
 from user_model import User
 
@@ -46,6 +47,12 @@ login_manager.login_message_category = "warning"
 
 firebase_client = FirebaseClient(settings)
 
+
+@app.before_request
+def _ensure_background_services() -> None:
+    _start_services()
+
+
 @login_manager.user_loader
 def load_user(user_id):
     cached_email = session.get("user_email")
@@ -62,6 +69,24 @@ def load_user(user_id):
 mqtt_client_ref: Any = None
 device_state: Dict[str, Dict[str, Any]] = {}
 device_state_lock = threading.Lock()
+
+_MAC_HEX_RE = re.compile(r"^[0-9A-F]{12}$")
+
+
+def _normalize_mac_id(value: str | None) -> str | None:
+    if not value:
+        return None
+    compact = re.sub(r"[^0-9a-fA-F]", "", value).upper()
+    if len(compact) != 12:
+        return None
+    if not _MAC_HEX_RE.match(compact):
+        return None
+    return compact
+
+
+def _format_mac_colon(mac12: str) -> str:
+    return ":".join(mac12[i:i + 2] for i in range(0, 12, 2))
+
 
 def _update_device_state(device_id: str, message: Dict[str, Any]) -> None:
     if not device_id:
@@ -87,6 +112,9 @@ def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
     if not mqtt_client_ref:
         return False
     try:
+        normalized = _normalize_mac_id(device_id)
+        if normalized and device_id == normalized:
+            device_id = _format_mac_colon(normalized)
         publish_command(mqtt_client_ref, device_id, payload)
         return True
     except Exception:
@@ -94,6 +122,24 @@ def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
 
 # Inicjalizacja Socket.IO
 socketio = create_socketio(app, settings.socketio_cors_origins, _command_sender)
+
+_services_started = False
+_services_lock = threading.Lock()
+
+
+def _start_services() -> None:
+    global mqtt_client_ref, _services_started
+    if settings.debug and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        return
+    with _services_lock:
+        if _services_started:
+            return
+        device_ids = None
+        if settings.device_token == "*":
+            device_ids = firebase_client.list_all_device_ids()
+        mqtt_client_ref = start_mqtt(settings, handle_mqtt_message, device_ids)
+        _start_flush_timer()
+        _services_started = True
 
 
 # --- WORKER DO ZAPISU DO BAZY (DLA WYDAJNOŚCI) ---
@@ -114,8 +160,16 @@ def _start_flush_timer(interval_seconds: int = 5) -> None:
 def handle_mqtt_message(topic: str, payload: str) -> None:
     message = build_message(topic, payload)
     device_id = message.get("device_id")
+    normalized_id = _normalize_mac_id(device_id)
+    if normalized_id and normalized_id != device_id:
+        message["device_id_norm"] = normalized_id
+        message["device_id_colon"] = _format_mac_colon(normalized_id)
 
     _update_device_state(device_id, message)
+    if normalized_id and normalized_id != device_id:
+        shadow = dict(message)
+        shadow["device_id"] = normalized_id
+        _update_device_state(normalized_id, shadow)
 
     socketio.emit("mqtt_message", message)
     if device_id:
@@ -135,6 +189,9 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
 
     if capture:
         capture["device_id"] = device_id
+        if normalized_id:
+            capture["device_id_norm"] = normalized_id
+            capture["device_id_colon"] = _format_mac_colon(normalized_id)
         socketio.emit("camera_capture", capture)
 
         if device_id and capture.get("filename"):
@@ -246,6 +303,10 @@ def dashboard_page():
         did = dev.get("id")
         live_data = state_snapshot.get(did, {})
 
+        mac_candidate = dev.get("mac_norm") or dev.get("mac")
+        dom_id = _normalize_mac_id(mac_candidate) or _normalize_mac_id(did) or did
+        dev["dom_id"] = dom_id
+
         if live_data.get("last_capture"):
             dev["last_capture"] = live_data["last_capture"]
 
@@ -254,7 +315,7 @@ def dashboard_page():
             "water": live_data.get("water_level", "--"),
             "temp": live_data.get("temperature", "--"),
             "hum": live_data.get("humidity_air", "--"),
-            "light": live_data.get("illuminance", "--"),
+            "light": live_data.get("light", "--"),
         }
 
     return render_template("dashboard.html", devices=devices, user=current_user)
@@ -271,18 +332,29 @@ def serve_capture(filename):
 def pair_device():
     dev_name = request.form.get("device_name")
     device_id = request.form.get("device_id")
+    identifier = (device_id or "").strip()
+    if not identifier:
+        flash("Brak ID urządzenia.", "danger")
+        return redirect(url_for("dashboard_page"))
 
-    fake_mac = device_id
-    result = firebase_client.claim_device(device_id, fake_mac, current_user.id)
+    result = firebase_client.claim_device(identifier, current_user.id)
 
     if result["ok"]:
+        # Zapisz przyjazną nazwę
+        claimed_id = result.get("device_id") or device_id
         try:
-            firebase_client._db.collection("devices").document(device_id).update({"name": dev_name})
+            firebase_client._db.collection("devices").document(claimed_id).update({"name": dev_name})
         except Exception:
             pass
+        if mqtt_client_ref:
+            subscribe_device_topics(mqtt_client_ref, claimed_id)
         flash(f'Urządzenie "{dev_name}" dodane pomyślnie.', "success")
     else:
-        flash(f"Błąd dodawania: {result.get('error')}", "danger")
+        err = result.get("error", "unknown_error")
+        if err == "device_not_found":
+            flash("Nie znaleziono urządzenia o podanym MAC. Upewnij się, że jest zarejestrowane.", "danger")
+        else:
+            flash(f"Błąd dodawania: {err}", "danger")
 
     return redirect(url_for("dashboard_page"))
 
@@ -349,10 +421,12 @@ def claim_device_api():
     if not payload:
         return jsonify({"ok": False, "error": "invalid_payload"}), 400
 
-    device_id = payload.get("device_id")
-    mac = payload.get("mac") or device_id
+    identifier = payload.get("mac") or payload.get("device_id")
 
-    result = firebase_client.claim_device(device_id, mac, current_user.id)
+    if not identifier:
+        return jsonify({"ok": False, "error": "missing_device_id"}), 400
+
+    result = firebase_client.claim_device(identifier, current_user.id)
     return jsonify(result)
 
 @app.route("/upload", methods=["POST"])
@@ -384,8 +458,7 @@ def upload_file():
 
 
 if __name__ == "__main__":
-    mqtt_client_ref = start_mqtt(settings, handle_mqtt_message)
-    _start_flush_timer()
+    _start_services()
 
     socketio.run(
         app,

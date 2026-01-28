@@ -126,6 +126,41 @@ class FirebaseClient:
             return None
         return normalized
 
+    def _format_mac_colon(self, mac12: str) -> str:
+        return ":".join(mac12[i:i + 2] for i in range(0, 12, 2))
+
+    def _find_device_by_mac(self, mac: str) -> Optional[firestore.DocumentSnapshot]:
+        if not self._ready or not self._db:
+            return None
+        normalized = self._normalize_mac(mac)
+        if not normalized:
+            return None
+        colon = self._format_mac_colon(normalized)
+        colon_lower = colon.lower()
+        raw = mac.strip()
+        candidates = [
+            ("mac_norm", normalized),
+            ("mac", normalized),
+            ("mac", colon),
+            ("mac", colon_lower),
+            ("mac", raw),
+        ]
+        for field, value in candidates:
+            if not value:
+                continue
+            try:
+                docs = (
+                    self._db.collection("devices")
+                    .where(field, "==", value)
+                    .limit(1)
+                    .stream()
+                )
+                for doc in docs:
+                    return doc
+            except Exception:
+                continue
+        return None
+
     def _load_owner_cache(self) -> None:
         if not os.path.exists(self._owner_cache_path):
             return
@@ -304,22 +339,45 @@ class FirebaseClient:
     # Devices: claim / unclaim / list
     # ---------------------------
 
-    def claim_device(self, device_id: str, mac: str, owner_id: str) -> Dict[str, Any]:
+    def claim_device(self, identifier: str, owner_id: str) -> Dict[str, Any]:
         if not self._ready or not self._db:
             return {"ok": False, "error": "firebase_not_ready"}
+        if not identifier or not owner_id:
+            return {"ok": False, "error": "missing_params"}
 
-        doc_ref = self._db.collection("devices").document(device_id)
+        identifier = identifier.strip()
+        normalized_mac = self._normalize_mac(identifier)
+
+        device_id = identifier
+        doc_ref = None
+        snap = None
+
+        if normalized_mac:
+            snap = self._find_device_by_mac(identifier)
+            if snap:
+                device_id = snap.id
+                doc_ref = snap.reference
+            else:
+                device_id = normalized_mac
+                doc_ref = self._db.collection("devices").document(device_id)
+
+        if not doc_ref:
+            doc_ref = self._db.collection("devices").document(device_id)
+            try:
+                snap = doc_ref.get()
+            except Exception:
+                snap = None
+
+        payload = {
+            "owner_id": owner_id,
+            "claimed_at": firestore.SERVER_TIMESTAMP,
+        }
+        if normalized_mac:
+            payload["mac"] = normalized_mac
+            payload["mac_norm"] = normalized_mac
 
         try:
-            doc_ref.set(
-                {
-                    "owner_id": owner_id,
-                    "claimed_at": firestore.SERVER_TIMESTAMP,
-                    "mac": mac,
-                    "name": device_id,  # domyślna nazwa
-                },
-                merge=True,
-            )
+            doc_ref.set(payload, merge=True)
             self._set_cached_owner(device_id, owner_id)
         except Exception:
             return {"ok": False, "error": "write_failed"}
@@ -375,7 +433,11 @@ class FirebaseClient:
         doc_ref = self._db.collection("devices").document(device_id)
         try:
             doc_ref.set(
-                {"mac": normalized, "registered_at": firestore.SERVER_TIMESTAMP},
+                {
+                    "mac": normalized,
+                    "mac_norm": normalized,
+                    "registered_at": firestore.SERVER_TIMESTAMP,
+                },
                 merge=True,
             )
         except Exception:
@@ -403,6 +465,8 @@ class FirebaseClient:
                         "config": data.get("config") or {},
                         "last_seen": data.get("last_seen"),
                         "last_capture": data.get("last_capture"),
+                        "mac": data.get("mac"),
+                        "mac_norm": data.get("mac_norm"),
                     }
                 )
         except Exception as e:
@@ -410,3 +474,16 @@ class FirebaseClient:
             return []
 
         return devices
+
+    def list_all_device_ids(self) -> list[str]:
+        if not self._ready or not self._db:
+            return []
+        ids: list[str] = []
+        try:
+            docs = self._db.collection("devices").stream()
+            for doc in docs:
+                ids.append(doc.id)
+        except Exception as e:
+            print(f"[List Devices] Error: {e}")
+            return []
+        return ids

@@ -1,7 +1,8 @@
 document.addEventListener("DOMContentLoaded", () => {
   // ---------- Socket.IO ----------
   const socket = io({
-    transports: ["websocket", "polling"],
+    transports: ["polling"],
+    upgrade: false,
     withCredentials: true,
   });
 
@@ -52,9 +53,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // ---------- Init charts + gallery for each device ----------
+  const deviceIdMap = {};
   document.querySelectorAll("[data-device-id]").forEach((pane) => {
     const deviceId = pane.getAttribute("data-device-id");
+    const deviceToken = pane.getAttribute("data-device-token");
     if (!deviceId) return;
+    if (deviceToken) deviceIdMap[deviceToken] = deviceId;
 
     const canvas = document.getElementById(`chart-main-${deviceId}`);
     const ctx = canvas?.getContext("2d");
@@ -134,9 +138,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const data = msg.parsed;
     const topic = msg.topic || "";
-    const deviceId = msg.device_id;
+    let deviceId = msg.device_id;
 
     if (!deviceId) return;
+    if (deviceIdMap[deviceId]) deviceId = deviceIdMap[deviceId];
+    const fallbackId = msg.device_id_norm;
+    if (fallbackId && !document.getElementById(`soil-${deviceId}`)) {
+      if (document.getElementById(`soil-${fallbackId}`)) deviceId = fallbackId;
+    }
     const label = nowLabel();
 
     // Telemetry topics
@@ -158,7 +167,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (deviceCharts[deviceId]) updateChart(deviceCharts[deviceId], label, { temp: val });
       } else if (topic.endsWith("humidity_air")) {
         safeText(`hum-${deviceId}`, `${val.toFixed(0)}%`);
-      } else if (topic.endsWith("illuminance")) {
+      } else if (topic.endsWith("light")) {
         safeText(`light-${deviceId}`, `${val.toFixed(0)} lx`);
         if (deviceCharts[deviceId]) updateChart(deviceCharts[deviceId], label, { light: val });
       }
@@ -168,11 +177,17 @@ document.addEventListener("DOMContentLoaded", () => {
   // ---------- Camera capture event ----------
   socket.on("camera_capture", (capture) => {
     if (capture && capture.filename && capture.device_id) {
-      const img = document.getElementById(`img-${capture.device_id}`);
+      let deviceId = capture.device_id;
+      if (deviceIdMap[deviceId]) deviceId = deviceIdMap[deviceId];
+      const fallbackId = capture.device_id_norm;
+      if (fallbackId && !document.getElementById(`img-${deviceId}`)) {
+        if (document.getElementById(`img-${fallbackId}`)) deviceId = fallbackId;
+      }
+      const img = document.getElementById(`img-${deviceId}`);
       if (img) {
         img.src = `/captures/${capture.filename}?t=${Date.now()}`;
       }
-      loadGallery(capture.device_id).catch(() => {});
+      loadGallery(deviceId).catch(() => {});
     }
   });
 
@@ -226,9 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!s) return "";
     const trimmed = String(s).trim();
 
-    // Jeśli jest "AA:BB:CC:DD:EE:FF" -> zamień na "AABBCCDDEEFF" (opcjonalnie)
-    // albo zostaw jak jest — zależy jak device_id jest używany u Ciebie.
-    // Tu robimy wersję "bez separatorów", bo łatwiej wklejać.
+    // Jeśli to MAC (12 hex), ujednolić do formatu AABBCCDDEEFF (bez separatorów).
     const hex = trimmed.replace(/[^0-9a-fA-F]/g, "").toUpperCase();
     if (hex.length === 12) return hex;
 
@@ -252,8 +265,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const device = await navigator.bluetooth.requestDevice({
-      // preferowane: filtrowanie po serwisie
-      filters: [{ services: [svc] }],
+      // Jedno wywołanie requestDevice na kliknięcie (wymóg user gesture)
+      acceptAllDevices: true,
       optionalServices: [svc],
     });
 
@@ -277,6 +290,14 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   if (bleBtn && deviceIdInput) {
+    const normalizeIntoInput = () => {
+      const normalized = normalizeDeviceId(deviceIdInput.value);
+      if (normalized) deviceIdInput.value = normalized;
+    };
+
+    deviceIdInput.addEventListener("blur", normalizeIntoInput);
+    deviceIdInput.addEventListener("change", normalizeIntoInput);
+
     bleBtn.addEventListener("click", async () => {
       try {
         bleBtn.disabled = true;

@@ -8,7 +8,7 @@ config APP_MQTT_BROKER_URI
 
 config APP_DEVICE_TOKEN
     string "Device token (topic prefix)"
-    default "device_token_123"
+    default "80B54EC6A5FC"
     help
       Random, non-guessable token used in topics: devices/<token>/...
 
