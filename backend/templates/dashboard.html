@@ -69,7 +69,7 @@
                             <div class="sensor-card-modern d-flex flex-column align-items-center justify-content-center h-100" id="card-soil-{{ dev.id }}">
                                 <div class="icon-bubble theme-soil mb-2"><i class="fas fa-seedling"></i></div>
                                 <div class="text-center">
-                                    <span class="sensor-value-big" id="soil-{{ dev.id }}">{{ dev.telemetry.soil }}</span><span class="sensor-unit">%</span>
+                                    <span class="sensor-value-big" id="soil-{{ dev.id }}">{{ dev.telemetry.soil }}</span>
                                 </div>
                                 <span class="sensor-label-modern mt-1">Gleba</span>
                             </div>
@@ -79,7 +79,7 @@
                             <div class="sensor-card-modern d-flex flex-column align-items-center justify-content-center h-100">
                                 <div class="icon-bubble theme-water mb-2"><i class="fas fa-tint"></i></div>
                                 <div class="text-center">
-                                    <span class="sensor-value-big" id="water-{{ dev.id }}">{{ dev.telemetry.water }}</span><span class="sensor-unit">%</span>
+                                    <span class="sensor-value-big" id="water-{{ dev.id }}">{{ dev.telemetry.water }}</span>
                                 </div>
                                 <span class="sensor-label-modern mt-1">Woda</span>
                             </div>
@@ -89,7 +89,7 @@
                             <div class="sensor-card-modern d-flex flex-column align-items-center justify-content-center h-100">
                                 <div class="icon-bubble theme-temp mb-2"><i class="fas fa-temperature-high"></i></div>
                                 <div class="text-center">
-                                    <span class="sensor-value-big" id="temp-{{ dev.id }}">{{ dev.telemetry.temp }}</span><span class="sensor-unit">°C</span>
+                                    <span class="sensor-value-big" id="temp-{{ dev.id }}">{{ dev.telemetry.temp }}</span>
                                 </div>
                                 <span class="sensor-label-modern mt-1">Temp.</span>
                             </div>
@@ -99,7 +99,7 @@
                             <div class="sensor-card-modern d-flex flex-column align-items-center justify-content-center h-100">
                                 <div class="icon-bubble theme-hum mb-2"><i class="fas fa-wind"></i></div>
                                 <div class="text-center">
-                                    <span class="sensor-value-big" id="hum-{{ dev.id }}">{{ dev.telemetry.hum }}</span><span class="sensor-unit">%</span>
+                                    <span class="sensor-value-big" id="hum-{{ dev.id }}">{{ dev.telemetry.hum }}</span>
                                 </div>
                                 <span class="sensor-label-modern mt-1">Powietrze</span>
                             </div>
@@ -109,7 +109,7 @@
                             <div class="sensor-card-modern d-flex flex-column align-items-center justify-content-center h-100">
                                 <div class="icon-bubble theme-light mb-2"><i class="fas fa-sun"></i></div>
                                 <div class="text-center">
-                                    <span class="sensor-value-big" id="light-{{ dev.id }}">{{ dev.telemetry.light }}</span><span class="sensor-unit">lx</span>
+                                    <span class="sensor-value-big" id="light-{{ dev.id }}">{{ dev.telemetry.light }}</span>
                                 </div>
                                 <span class="sensor-label-modern mt-1">Światło</span>
                             </div>
@@ -132,7 +132,7 @@
                         <div class="col-md-4">
                             <div class="d-flex flex-column gap-3 h-100">
                                 <button class="btn btn-outline-primary fw-bold py-3 rounded-4 shadow-sm flex-grow-1 d-flex align-items-center justify-content-center gap-3 border-2"
-                                        onclick="sendCommand('{{ dev.id }}', 'pump', {state: 'on', duration: {{ dev.config.pump_duration|default(3) }} })">
+                                        onclick="sendCommand('{{ dev.id }}', 'pump', {state: 'on', duration: {{ dev.config.pump_duration| default(3) }} })">
                                     <i class="fas fa-shower fs-2"></i>
                                     <div class="text-start lh-1">
                                         <div class="d-block">Podlej</div>
