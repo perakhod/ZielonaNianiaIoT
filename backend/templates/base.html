@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}Zielona Niania{% endblock %}</title>
+
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -17,7 +18,7 @@
                 <i class="fas fa-seedling" style="color: var(--color-green);"></i>
                 <span class="brand-gradient">Zielona Niania</span>
             </a>
-            
+
             {% if current_user.is_authenticated %}
             <button class="navbar-toggler border-0 shadow-none" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
                 <span class="fas fa-bars fs-4"></span>
@@ -25,7 +26,9 @@
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav ms-auto align-items-center gap-3">
                     <li class="nav-item">
-                        <span class="text-muted small fw-bold"><i class="far fa-user me-1"></i> {{ current_user.email }}</span>
+                        <span class="text-muted small fw-bold">
+                            <i class="far fa-user me-1"></i> {{ current_user.email }}
+                        </span>
                     </li>
                     <li class="nav-item">
                         <a class="btn btn-nav-logout" href="/logout">Wyloguj</a>
@@ -53,8 +56,15 @@
         {% block content %}{% endblock %}
     </main>
 
+    <!-- JS: kolejność ma znaczenie -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+    <!-- Socket.IO (musi być przed app.js) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+
+    <!-- Chart.js (żeby nie było Chart is not defined) -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>
