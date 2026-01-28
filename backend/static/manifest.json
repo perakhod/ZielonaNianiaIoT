@@ -1,0 +1,22 @@
+{
+  "name": "Zielona Niania IoT",
+  "short_name": "Zielona Niania",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f7f6",
+  "theme_color": "#4CAF50",
+  "description": "Inteligentny system monitorowania roślin",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "https://placehold.co/192x192/4CAF50/FFFFFF/png?text=ZN",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "https://placehold.co/512x512/4CAF50/FFFFFF/png?text=ZN",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
