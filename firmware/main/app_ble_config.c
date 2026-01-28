@@ -196,6 +196,27 @@ static esp_ble_adv_data_t adv_data = {
     .flag            = ESP_BLE_ADV_FLAG_GEN_DISC | ESP_BLE_ADV_FLAG_BREDR_NOT_SPT,
 };
 
+static void ble_setup_security(void)
+{
+    // Enable "Just Works" bonding to avoid auth failures on clients that auto-pair.
+    esp_ble_auth_req_t auth_req = ESP_LE_AUTH_BOND;
+    esp_ble_io_cap_t iocap = ESP_IO_CAP_NONE;
+    uint8_t key_size = 16;
+    uint8_t init_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+    uint8_t resp_key = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+
+    ESP_ERROR_CHECK(esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE,
+                                                   &auth_req, sizeof(auth_req)));
+    ESP_ERROR_CHECK(esp_ble_gap_set_security_param(ESP_BLE_SM_IOCAP_MODE,
+                                                   &iocap, sizeof(iocap)));
+    ESP_ERROR_CHECK(esp_ble_gap_set_security_param(ESP_BLE_SM_MAX_KEY_SIZE,
+                                                   &key_size, sizeof(key_size)));
+    ESP_ERROR_CHECK(esp_ble_gap_set_security_param(ESP_BLE_SM_SET_INIT_KEY,
+                                                   &init_key, sizeof(init_key)));
+    ESP_ERROR_CHECK(esp_ble_gap_set_security_param(ESP_BLE_SM_SET_RSP_KEY,
+                                                   &resp_key, sizeof(resp_key)));
+}
+
 static const char *disc_reason_str(uint8_t reason, bool timeout_forced)
 {
     if (timeout_forced) return "timeout (no complete input)";
@@ -293,6 +314,21 @@ static void start_data_window_once(void)
 static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
 {
     switch (event) {
+        case ESP_GAP_BLE_SEC_REQ_EVT:
+            ESP_LOGI(TAG, "Security request -> accept");
+            esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, true);
+            break;
+
+        case ESP_GAP_BLE_AUTH_CMPL_EVT: {
+            const esp_ble_auth_cmpl_t *cmpl = &param->ble_security.auth_cmpl;
+            if (cmpl->success) {
+                ESP_LOGI(TAG, "Pairing complete");
+            } else {
+                ESP_LOGW(TAG, "Pairing failed (reason=0x%02X)", cmpl->fail_reason);
+            }
+            break;
+        }
+
         case ESP_GAP_BLE_ADV_DATA_SET_COMPLETE_EVT:
             s_adv_configured = true;
             start_adv_if_ready();
@@ -428,6 +464,7 @@ static esp_err_t ble_init_once(void)
 
     ESP_ERROR_CHECK(esp_bluedroid_init());
     ESP_ERROR_CHECK(esp_bluedroid_enable());
+    ble_setup_security();
 
     ESP_ERROR_CHECK(esp_ble_gap_register_callback(gap_cb));
     ESP_ERROR_CHECK(esp_ble_gatts_register_callback(gatts_cb));

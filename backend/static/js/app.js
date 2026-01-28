@@ -172,7 +172,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (statusEl) statusEl.innerText = "Łączenie z urządzeniem...";
 
             const device = await navigator.bluetooth.requestDevice({
-                filters: [{ services: [0xFFF0] }],
+                acceptAllDevices: true,
                 optionalServices: [0xFFF0]
             });
 
