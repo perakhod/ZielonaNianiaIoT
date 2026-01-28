@@ -188,6 +188,16 @@ class FirebaseClient:
             self._owner_cache[device_id] = owner_id
             self._persist_owner_cache()
 
+    def _set_cached_owner_multi(self, owner_id: str, *device_ids: str) -> None:
+        if not owner_id:
+            return
+        updates = {device_id: owner_id for device_id in device_ids if device_id}
+        if not updates:
+            return
+        with self._owner_cache_lock:
+            self._owner_cache.update(updates)
+            self._persist_owner_cache()
+
     def _get_cached_owner(self, device_id: str) -> Optional[str]:
         if not device_id:
             return None
@@ -201,6 +211,65 @@ class FirebaseClient:
             if device_id in self._owner_cache:
                 self._owner_cache.pop(device_id, None)
                 self._persist_owner_cache()
+
+    def get_owner_id(self, device_id: str) -> Optional[str]:
+        return self.resolve_owner_id(device_id)
+
+    def resolve_owner_id(self, identifier: str) -> Optional[str]:
+        if not identifier:
+            return None
+
+        cached = self._get_cached_owner(identifier)
+        if cached:
+            return cached
+
+        normalized = self._normalize_mac(identifier)
+        if normalized and normalized != identifier:
+            cached_norm = self._get_cached_owner(normalized)
+            if cached_norm:
+                self._set_cached_owner_multi(cached_norm, identifier, normalized)
+                return cached_norm
+
+        if not self._ready or not self._db:
+            return None
+
+        try:
+            snap = self._db.collection("devices").document(identifier).get()
+            if snap.exists:
+                data = snap.to_dict() or {}
+                owner = data.get("owner_id")
+                if owner:
+                    self._set_cached_owner_multi(owner, identifier, normalized or "")
+                    return owner
+                self._clear_cached_owner(identifier)
+        except Exception:
+            return None
+
+        if normalized and normalized != identifier:
+            try:
+                snap = self._db.collection("devices").document(normalized).get()
+                if snap.exists:
+                    data = snap.to_dict() or {}
+                    owner = data.get("owner_id")
+                    if owner:
+                        self._set_cached_owner_multi(owner, identifier, normalized)
+                        return owner
+                    self._clear_cached_owner(normalized)
+            except Exception:
+                return None
+
+        try:
+            doc = self._find_device_by_mac(identifier)
+            if doc and doc.exists:
+                data = doc.to_dict() or {}
+                owner = data.get("owner_id")
+                if owner:
+                    self._set_cached_owner_multi(owner, identifier, normalized or "", doc.id)
+                    return owner
+        except Exception:
+            return None
+
+        return None
 
     # ---------------------------
     # Messages buffering / saving
@@ -259,7 +328,13 @@ class FirebaseClient:
 
         for message in messages:
             device_id = message.get("device_id") or "unknown"
-            owner_id = owner_map.get(device_id) or self._get_cached_owner(device_id)
+            owner_id = message.get("owner_id")
+            if owner_id is None and "owner_id" in message:
+                continue
+            if not owner_id:
+                owner_id = owner_map.get(device_id) or self._get_cached_owner(device_id)
+            if not owner_id and device_id and device_id != "unknown":
+                owner_id = self.resolve_owner_id(device_id)
             if not owner_id:
                 continue
 
@@ -301,8 +376,9 @@ class FirebaseClient:
         content_type: Optional[str],
         device_id: Optional[str],
         owner_id: Optional[str],
+        log_to_db: bool = True,
     ) -> Optional[Dict[str, Any]]:
-        if not self._ready or not self._bucket or not self._db:
+        if not self._ready or not self._bucket:
             return None
 
         timestamp = int(time.time())
@@ -327,11 +403,12 @@ class FirebaseClient:
             "uploaded_at": firestore.SERVER_TIMESTAMP,
         }
 
-        try:
-            self._db.collection("uploads").add(payload)
-        except Exception:
-            # upload OK, ale log w DB nie wyszedł — zwracamy payload
-            pass
+        if log_to_db and self._db:
+            try:
+                self._db.collection("uploads").add(payload)
+            except Exception:
+                # upload OK, ale log w DB nie wyszedł — zwracamy payload
+                pass
 
         return payload
 
@@ -351,6 +428,7 @@ class FirebaseClient:
         device_id = identifier
         doc_ref = None
         snap = None
+        previous_owner_id = None
 
         if normalized_mac:
             snap = self._find_device_by_mac(identifier)
@@ -368,6 +446,13 @@ class FirebaseClient:
             except Exception:
                 snap = None
 
+        if snap and getattr(snap, "exists", False):
+            try:
+                data = snap.to_dict() or {}
+                previous_owner_id = data.get("owner_id")
+            except Exception:
+                previous_owner_id = None
+
         payload = {
             "owner_id": owner_id,
             "claimed_at": firestore.SERVER_TIMESTAMP,
@@ -382,7 +467,10 @@ class FirebaseClient:
         except Exception:
             return {"ok": False, "error": "write_failed"}
 
-        return {"ok": True, "device_id": device_id, "owner_id": owner_id}
+        result = {"ok": True, "device_id": device_id, "owner_id": owner_id}
+        if previous_owner_id and previous_owner_id != owner_id:
+            result["previous_owner_id"] = previous_owner_id
+        return result
 
     def unclaim_device(self, device_id: str, owner_id: str) -> Dict[str, Any]:
         """

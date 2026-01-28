@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
+#include <ctype.h>
 #include "esp_log.h"
 #include "esp_err.h"
 #include "mqtt_client.h"
@@ -58,6 +59,9 @@ static char s_user_hash[65] = {0};
 #define NVS_KEY_SOIL_WET_RAW "soil_wet_raw"
 #define NVS_KEY_WATER_MIN_RAW "water_min_raw"
 #define NVS_KEY_WATER_MAX_RAW "water_max_raw"
+#define NVS_KEY_PHOTO_HOUR "photo_hour"
+#define NVS_KEY_LAST_PHOTO_DAY "photo_day"
+#define NVS_KEY_TIMEZONE "timezone"
 
 #define DEFAULT_TELEMETRY_INTERVAL_S 10
 #define DEFAULT_SOIL_THRESHOLD 50
@@ -74,6 +78,9 @@ static char s_user_hash[65] = {0};
 #define DEFAULT_SOIL_WET_RAW 1500
 #define DEFAULT_WATER_MIN_RAW 650
 #define DEFAULT_WATER_MAX_RAW 2000
+#define DEFAULT_PHOTO_HOUR 12
+#define DEFAULT_TIMEZONE "Europe/Warsaw"
+#define MAX_TIMEZONE_LEN 64
 
 #define MIN_TEMP_OFFSET -50
 #define MAX_TEMP_OFFSET 50
@@ -104,6 +111,8 @@ typedef struct {
     int soil_wet_raw;
     int water_min_raw;
     int water_max_raw;
+    int photo_hour;
+    char timezone[MAX_TIMEZONE_LEN];
 } app_config_t;
 
 static app_config_t app_config = {
@@ -123,9 +132,74 @@ static app_config_t app_config = {
     .soil_wet_raw = DEFAULT_SOIL_WET_RAW,
     .water_min_raw = DEFAULT_WATER_MIN_RAW,
     .water_max_raw = DEFAULT_WATER_MAX_RAW,
+    .photo_hour = DEFAULT_PHOTO_HOUR,
+    .timezone = DEFAULT_TIMEZONE,
 };
 
 static const char *get_timestamp_iso(char *buf, size_t len);
+static int s_last_photo_ymd = 0;
+
+static void trim_timezone(char *value) {
+    if (!value) {
+        return;
+    }
+    char *start = value;
+    while (*start && isspace((unsigned char)*start)) {
+        start++;
+    }
+    if (start != value) {
+        memmove(value, start, strlen(start) + 1);
+    }
+    size_t len = strlen(value);
+    while (len > 0 && isspace((unsigned char)value[len - 1])) {
+        value[len - 1] = '\0';
+        len--;
+    }
+}
+
+static bool str_eq_ci(const char *a, const char *b) {
+    if (!a || !b) {
+        return false;
+    }
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) {
+            return false;
+        }
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static void normalize_timezone(const char *input, char *out, size_t out_len) {
+    if (!out || out_len == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (!input || input[0] == '\0') {
+        return;
+    }
+
+    char tmp[MAX_TIMEZONE_LEN] = {0};
+    snprintf(tmp, sizeof(tmp), "%s", input);
+    trim_timezone(tmp);
+
+    if (str_eq_ci(tmp, "warsaw/europe") || str_eq_ci(tmp, "europe/warsaw")) {
+        snprintf(out, out_len, "Europe/Warsaw");
+        return;
+    }
+
+    snprintf(out, out_len, "%s", tmp);
+}
+
+static void apply_timezone(const char *tz) {
+    if (!tz || tz[0] == '\0') {
+        return;
+    }
+    setenv("TZ", tz, 1);
+    tzset();
+    ESP_LOGI(TAG, "Timezone set to: %s", tz);
+}
 
 static void pump_gpio_init(void) {
 #if APP_CAMERA_ONLY
@@ -325,6 +399,29 @@ static void load_config_from_nvs(void) {
         app_config.water_max_raw = value;
     }
 
+    size_t tz_len = sizeof(app_config.timezone);
+    err = nvs_get_str(handle, NVS_KEY_TIMEZONE, app_config.timezone, &tz_len);
+    if (err == ESP_OK && app_config.timezone[0] != '\0') {
+        char normalized[MAX_TIMEZONE_LEN] = {0};
+        normalize_timezone(app_config.timezone, normalized, sizeof(normalized));
+        if (normalized[0] != '\0') {
+            strlcpy(app_config.timezone, normalized, sizeof(app_config.timezone));
+        }
+    } else {
+        strlcpy(app_config.timezone, DEFAULT_TIMEZONE, sizeof(app_config.timezone));
+    }
+    apply_timezone(app_config.timezone);
+
+    err = nvs_get_i32(handle, NVS_KEY_PHOTO_HOUR, &value);
+    if (err == ESP_OK && value >= 0 && value <= 23) {
+        app_config.photo_hour = value;
+    }
+
+    err = nvs_get_i32(handle, NVS_KEY_LAST_PHOTO_DAY, &value);
+    if (err == ESP_OK && value > 0) {
+        s_last_photo_ymd = value;
+    }
+
     if (app_config.soil_wet_raw >= app_config.soil_dry_raw) {
         ESP_LOGW(TAG, "Invalid soil calibration in NVS; using defaults");
         app_config.soil_dry_raw = DEFAULT_SOIL_DRY_RAW;
@@ -355,6 +452,8 @@ static void load_config_from_nvs(void) {
     ESP_LOGI(TAG, "Config loaded: soil_dry_raw=%d soil_wet_raw=%d water_min_raw=%d water_max_raw=%d",
              app_config.soil_dry_raw, app_config.soil_wet_raw,
              app_config.water_min_raw, app_config.water_max_raw);
+    ESP_LOGI(TAG, "Config loaded: photo_hour=%d last_photo_day=%d timezone=%s",
+             app_config.photo_hour, s_last_photo_ymd, app_config.timezone);
 }
 
 static bool save_config_to_nvs(const app_config_t *cfg, char *err_msg, size_t err_len) {
@@ -473,6 +572,20 @@ static bool save_config_to_nvs(const app_config_t *cfg, char *err_msg, size_t er
     err = nvs_set_i32(handle, NVS_KEY_WATER_MAX_RAW, cfg->water_max_raw);
     if (err != ESP_OK) {
         snprintf(err_msg, err_len, "nvs set water_max_raw failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_str(handle, NVS_KEY_TIMEZONE, cfg->timezone);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set timezone failed");
+        nvs_close(handle);
+        return false;
+    }
+
+    err = nvs_set_i32(handle, NVS_KEY_PHOTO_HOUR, cfg->photo_hour);
+    if (err != ESP_OK) {
+        snprintf(err_msg, err_len, "nvs set photo_hour failed");
         nvs_close(handle);
         return false;
     }
@@ -826,6 +939,35 @@ static void handle_config_message(const char *data, int len) {
         changed = true;
     }
 
+    const char *tz_value = get_json_string(root, "timezone");
+    if (!tz_value) {
+        tz_value = get_json_string(root, "tz");
+    }
+    if (tz_value) {
+        char normalized[MAX_TIMEZONE_LEN] = {0};
+        normalize_timezone(tz_value, normalized, sizeof(normalized));
+        if (normalized[0] == '\0') {
+            mqtt_publish_ack(request_id, "error", "invalid timezone");
+            cJSON_Delete(root);
+            return;
+        }
+        strlcpy(next.timezone, normalized, sizeof(next.timezone));
+        changed = true;
+    }
+
+    cJSON *photo_hour = cJSON_GetObjectItemCaseSensitive(root, "photo_hour");
+    if (photo_hour) {
+        if (!cJSON_IsNumber(photo_hour) ||
+            photo_hour->valueint < 0 ||
+            photo_hour->valueint > 23) {
+            mqtt_publish_ack(request_id, "error", "invalid photo_hour");
+            cJSON_Delete(root);
+            return;
+        }
+        next.photo_hour = photo_hour->valueint;
+        changed = true;
+    }
+
     cJSON *button_mode = cJSON_GetObjectItemCaseSensitive(root, "button_mode");
     if (button_mode) {
         if (!cJSON_IsString(button_mode) || button_mode->valuestring == NULL) {
@@ -957,6 +1099,7 @@ static void handle_config_message(const char *data, int len) {
     }
 
     app_config = next;
+    apply_timezone(app_config.timezone);
     ESP_LOGI(TAG, "CONFIG updated: telemetry=%ds soil=%d water=%d",
              app_config.telemetry_interval_s,
              app_config.soil_threshold,
@@ -974,6 +1117,8 @@ static void handle_config_message(const char *data, int len) {
     ESP_LOGI(TAG, "CONFIG updated: soil_dry_raw=%d soil_wet_raw=%d water_min_raw=%d water_max_raw=%d",
              app_config.soil_dry_raw, app_config.soil_wet_raw,
              app_config.water_min_raw, app_config.water_max_raw);
+    ESP_LOGI(TAG, "CONFIG updated: photo_hour=%d timezone=%s",
+             app_config.photo_hour, app_config.timezone);
     mqtt_publish_ack(request_id, "ok", "");
     cJSON_Delete(root);
 }
@@ -1333,6 +1478,13 @@ int mqtt_get_pump_max_seconds(void) {
     return app_config.pump_max_seconds;
 }
 
+int mqtt_get_photo_hour(void) {
+    if (app_config.photo_hour < 0 || app_config.photo_hour > 23) {
+        return DEFAULT_PHOTO_HOUR;
+    }
+    return app_config.photo_hour;
+}
+
 const char *mqtt_get_button_mode(void) {
     return button_mode_to_string(app_config.button_mode);
 }
@@ -1375,6 +1527,35 @@ const char *mqtt_get_device_id(void) {
 
 const char *mqtt_get_user_hash(void) {
     return s_user_hash;
+}
+
+int mqtt_get_last_photo_ymd(void) {
+    return s_last_photo_ymd;
+}
+
+void mqtt_set_last_photo_ymd(int ymd) {
+    if (ymd <= 0 || ymd == s_last_photo_ymd) {
+        return;
+    }
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to open NVS for photo_day: %s", esp_err_to_name(err));
+        return;
+    }
+    err = nvs_set_i32(handle, NVS_KEY_LAST_PHOTO_DAY, ymd);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to save photo_day: %s", esp_err_to_name(err));
+        nvs_close(handle);
+        return;
+    }
+    err = nvs_commit(handle);
+    nvs_close(handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to commit photo_day: %s", esp_err_to_name(err));
+        return;
+    }
+    s_last_photo_ymd = ymd;
 }
 
 void mqtt_set_pump_state(const char *state) {

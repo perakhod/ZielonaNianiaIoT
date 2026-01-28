@@ -15,8 +15,6 @@
 #include "esp_timer.h"
 #include "esp_netif_types.h"
 #include "lwip/ip4_addr.h"
-#include "esp_http_client.h"
-#include "cJSON.h"
 #include "esp_sntp.h"
 
 #include "nvs_flash.h"
@@ -435,151 +433,51 @@ static bool is_time_synced(void)
     return timeinfo.tm_year >= (2016 - 1900);
 }
 
-static void trim_whitespace(char *s)
+static int ymd_from_tm(const struct tm *timeinfo)
 {
-    if (!s) {
+    if (!timeinfo) {
+        return 0;
+    }
+    int year = timeinfo->tm_year + 1900;
+    int month = timeinfo->tm_mon + 1;
+    int day = timeinfo->tm_mday;
+    return (year * 10000) + (month * 100) + day;
+}
+
+static void maybe_take_daily_photo(void)
+{
+    if (!is_time_synced()) {
         return;
     }
 
-    char *start = s;
-    while (*start && isspace((unsigned char)*start)) {
-        start++;
-    }
-    if (start != s) {
-        memmove(s, start, strlen(start) + 1);
-    }
-
-    size_t len = strlen(s);
-    while (len > 0 && isspace((unsigned char)s[len - 1])) {
-        s[len - 1] = '\0';
-        len--;
-    }
-}
-
-static bool parse_timezone_json(const char *json, char *out, size_t out_len)
-{
-    if (!json || !out || out_len == 0) {
-        return false;
-    }
-
-    cJSON *root = cJSON_Parse(json);
-    if (!root) {
-        return false;
-    }
-
-    const char *keys[] = {"tz", "timezone", "time_zone"};
-    const char *value = NULL;
-    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-        cJSON *item = cJSON_GetObjectItemCaseSensitive(root, keys[i]);
-        if (cJSON_IsString(item) && item->valuestring) {
-            value = item->valuestring;
-            break;
-        }
-    }
-
-    if (value) {
-        snprintf(out, out_len, "%s", value);
-    }
-
-    cJSON_Delete(root);
-    return value != NULL;
-}
-
-static bool fetch_timezone_from_server(char *out, size_t out_len)
-{
-    if (!out || out_len == 0) {
-        return false;
-    }
-    out[0] = '\0';
-
-    if (CONFIG_APP_TZ_SERVER_URL[0] == '\0') {
-        ESP_LOGI(TAG, "Timezone server URL not set; skipping");
-        return false;
-    }
-
-    esp_http_client_config_t config = {
-        .url = CONFIG_APP_TZ_SERVER_URL,
-        .timeout_ms = 5000,
-    };
-
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (!client) {
-        ESP_LOGW(TAG, "Timezone HTTP client init failed");
-        return false;
-    }
-
-    esp_err_t err = esp_http_client_open(client, 0);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Timezone HTTP open failed: %s", esp_err_to_name(err));
-        esp_http_client_cleanup(client);
-        return false;
-    }
-
-    int content_length = esp_http_client_fetch_headers(client);
-    if (content_length < 0) {
-        ESP_LOGW(TAG, "Timezone HTTP fetch headers failed");
-    }
-
-    int total = 0;
-    while (total < (int)out_len - 1) {
-        int read = esp_http_client_read(client, out + total, (int)out_len - 1 - total);
-        if (read <= 0) {
-            break;
-        }
-        total += read;
-    }
-    out[total] = '\0';
-
-    int status = esp_http_client_get_status_code(client);
-    esp_http_client_close(client);
-    esp_http_client_cleanup(client);
-
-    if (status < 200 || status >= 300) {
-        ESP_LOGW(TAG, "Timezone HTTP status %d", status);
-        return false;
-    }
-
-    trim_whitespace(out);
-    if (out[0] == '\0') {
-        ESP_LOGW(TAG, "Timezone HTTP response empty");
-        return false;
-    }
-
-    if (out[0] == '{') {
-        char tz_buf[96] = {0};
-        if (!parse_timezone_json(out, tz_buf, sizeof(tz_buf))) {
-            ESP_LOGW(TAG, "Timezone JSON missing tz field");
-            return false;
-        }
-        snprintf(out, out_len, "%s", tz_buf);
-        trim_whitespace(out);
-    }
-
-    return out[0] != '\0';
-}
-
-static void timezone_apply(const char *tz)
-{
-    if (!tz || tz[0] == '\0') {
+    int photo_hour = mqtt_get_photo_hour();
+    if (photo_hour < 0 || photo_hour > 23) {
         return;
     }
 
-    setenv("TZ", tz, 1);
-    tzset();
-    ESP_LOGI(TAG, "Timezone set to: %s", tz);
-    if (strchr(tz, '/')) {
-        ESP_LOGW(TAG, "Timezone looks like IANA name; ensure POSIX TZ string if time is wrong");
+    time_t now = 0;
+    struct tm timeinfo = {0};
+    time(&now);
+    if (localtime_r(&now, &timeinfo) == NULL) {
+        return;
     }
-}
 
-static void timezone_sync_from_server(void)
-{
-    char tz[128] = {0};
-    if (fetch_timezone_from_server(tz, sizeof(tz))) {
-        timezone_apply(tz);
-    } else {
-        ESP_LOGW(TAG, "Timezone fetch failed; using default TZ");
+    if (timeinfo.tm_hour != photo_hour) {
+        return;
     }
+
+    int today = ymd_from_tm(&timeinfo);
+    if (today <= 0 || mqtt_get_last_photo_ymd() == today) {
+        return;
+    }
+
+    char request_id[32];
+    snprintf(request_id, sizeof(request_id), "sched-%04d%02d%02d",
+             timeinfo.tm_year + 1900, timeinfo.tm_mon + 1, timeinfo.tm_mday);
+    ESP_LOGI(TAG, "Daily photo schedule triggered (hour=%02d) request_id=%s",
+             photo_hour, request_id);
+    app_camera_snapshot(request_id);
+    mqtt_set_last_photo_ymd(today);
 }
 
 static void time_sync_start(void)
@@ -795,7 +693,6 @@ void app_main(void)
     if ((bits & WIFI_CONNECTED_BIT) == 0) {
         ESP_LOGW(TAG, "WiFi not connected yet - running offline buffer mode");
     } else {
-        timezone_sync_from_server();
         time_sync_start();
         time_sync_wait();
     }
@@ -807,6 +704,7 @@ void app_main(void)
 #endif
 
     while (1) {
+        maybe_take_daily_photo();
 #if !APP_CAMERA_ONLY
         int soil_raw = soil_read_raw();
         int soil_level = soil_level_percent(soil_raw);

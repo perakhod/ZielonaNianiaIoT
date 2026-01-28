@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict
 
 from flask import Flask
+from flask_login import current_user
 from flask_socketio import SocketIO, emit, join_room
 
 
@@ -27,7 +28,11 @@ def create_socketio(app: Flask, cors_origins: str, command_sender: CommandSender
 def register_socketio_events(socketio: SocketIO, command_sender: CommandSender) -> None:
     @socketio.on("connect")
     def socket_connected():
-        socketio.emit("server_ready", {"status": "ok"})
+        if current_user.is_authenticated:
+            join_room(current_user.id)
+            emit("server_ready", {"status": "ok", "user_id": current_user.id})
+        else:
+            emit("server_ready", {"status": "ok"})
 
     @socketio.on("subscribe_device")
     def subscribe_device(data: Dict[str, Any]):

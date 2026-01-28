@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 import threading
 from typing import Any, Callable, Dict
 
@@ -79,3 +80,11 @@ def publish_command(client: mqtt.Client, device_id: str, payload: Dict[str, Any]
     topic = f"devices/{device_id}/command"
     data = json.dumps(payload)
     client.publish(topic, data, qos=1)
+
+
+def publish_config(client: mqtt.Client, device_id: str, payload: Dict[str, Any]) -> None:
+    topic = f"devices/{device_id}/config"
+    data = dict(payload)
+    if "request_id" not in data:
+        data["request_id"] = uuid.uuid4().hex
+    client.publish(topic, json.dumps(data), qos=1)

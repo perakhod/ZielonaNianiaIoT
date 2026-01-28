@@ -3,7 +3,7 @@ import time
 import os
 import re
 from typing import Any, Dict
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from flask import (
     Flask, jsonify, request, render_template, send_from_directory,
@@ -18,11 +18,12 @@ from camera_handler import handle_camera_chunk, handle_camera_meta
 from config import get_settings
 from firebase_client import FirebaseClient
 from models import build_message
-from mqtt_client import publish_command, start_mqtt, subscribe_device_topics
+from mqtt_client import publish_command, publish_config, start_mqtt, subscribe_device_topics
 from socketio_server import create_socketio
 from user_model import User
 
 settings = get_settings()
+TZ_VALUE = os.getenv("TZ_VALUE", "CET-1CEST,M3.5.0/2,M10.5.0/3")
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "sekretny_klucz_zmien_go_na_produkcji")
@@ -67,7 +68,7 @@ def load_user(user_id):
 
 # --- OBSŁUGA STANU URZĄDZEŃ (MEMORY STATE) ---
 mqtt_client_ref: Any = None
-device_state: Dict[str, Dict[str, Any]] = {}
+device_state: Dict[str, Dict[str, Dict[str, Any]]] = {}
 device_state_lock = threading.Lock()
 
 _MAC_HEX_RE = re.compile(r"^[0-9A-F]{12}$")
@@ -87,12 +88,29 @@ def _normalize_mac_id(value: str | None) -> str | None:
 def _format_mac_colon(mac12: str) -> str:
     return ":".join(mac12[i:i + 2] for i in range(0, 12, 2))
 
+def _parse_payload_ts(value: Any) -> datetime | None:
+    if isinstance(value, (int, float)):
+        try:
+            return datetime.fromtimestamp(float(value), tz=timezone.utc).astimezone()
+        except (OSError, OverflowError, ValueError):
+            return None
+    if isinstance(value, str) and value:
+        try:
+            return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z").astimezone()
+        except ValueError:
+            try:
+                return datetime.fromisoformat(value).astimezone()
+            except ValueError:
+                return None
+    return None
 
-def _update_device_state(device_id: str, message: Dict[str, Any]) -> None:
-    if not device_id:
+
+def _update_device_state(device_id: str, owner_id: str | None, message: Dict[str, Any]) -> None:
+    if not device_id or not owner_id:
         return
     with device_state_lock:
-        entry = device_state.setdefault(device_id, {})
+        owner_entry = device_state.setdefault(owner_id, {})
+        entry = owner_entry.setdefault(device_id, {})
         entry["last_seen"] = message.get("ts")
 
         if message.get("category") == "telemetry":
@@ -101,19 +119,25 @@ def _update_device_state(device_id: str, message: Dict[str, Any]) -> None:
                 sensor_type = message.get("topic", "").split("/")[-1]
                 entry[sensor_type] = parsed["value"]
 
-def _set_last_capture(device_id: str, filename: str) -> None:
-    if not device_id or not filename:
+def _set_last_capture(device_id: str, owner_id: str | None, filename: str) -> None:
+    if not device_id or not owner_id or not filename:
         return
     with device_state_lock:
-        entry = device_state.setdefault(device_id, {})
+        owner_entry = device_state.setdefault(owner_id, {})
+        entry = owner_entry.setdefault(device_id, {})
         entry["last_capture"] = filename
 
 def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
     if not mqtt_client_ref:
         return False
+    if not current_user.is_authenticated:
+        return False
+    owner_id = firebase_client.resolve_owner_id(device_id)
+    if not owner_id or owner_id != current_user.id:
+        return False
     try:
         normalized = _normalize_mac_id(device_id)
-        if normalized and device_id == normalized:
+        if normalized and device_id == normalized and ":" in settings.device_token:
             device_id = _format_mac_colon(normalized)
         publish_command(mqtt_client_ref, device_id, payload)
         return True
@@ -158,26 +182,47 @@ def _start_flush_timer(interval_seconds: int = 5) -> None:
 
 # --- OBSŁUGA MQTT ---
 def handle_mqtt_message(topic: str, payload: str) -> None:
+    server_now = datetime.now().astimezone()
     message = build_message(topic, payload)
     device_id = message.get("device_id")
     normalized_id = _normalize_mac_id(device_id)
+    owner_id = firebase_client.resolve_owner_id(device_id) if device_id else None
+    if owner_id:
+        message["owner_id"] = owner_id
+    device_ts = None
+    parsed = message.get("parsed")
+    if isinstance(parsed, dict):
+        device_ts = _parse_payload_ts(parsed.get("ts"))
+
+    if device_ts:
+        drift = (server_now - device_ts).total_seconds()
+        print(
+            f"[MQTT] server={server_now.strftime('%Y-%m-%d %H:%M:%S%z')} "
+            f"device={device_ts.strftime('%Y-%m-%d %H:%M:%S%z')} "
+            f"drift={drift:+.1f}s topic={topic}"
+        )
+    else:
+        print(
+            f"[MQTT] server={server_now.strftime('%Y-%m-%d %H:%M:%S%z')} "
+            f"topic={topic}"
+        )
     if normalized_id and normalized_id != device_id:
         message["device_id_norm"] = normalized_id
         message["device_id_colon"] = _format_mac_colon(normalized_id)
 
-    _update_device_state(device_id, message)
+    _update_device_state(device_id, owner_id, message)
     if normalized_id and normalized_id != device_id:
         shadow = dict(message)
         shadow["device_id"] = normalized_id
-        _update_device_state(normalized_id, shadow)
+        _update_device_state(normalized_id, owner_id, shadow)
 
-    socketio.emit("mqtt_message", message)
-    if device_id:
-        socketio.emit("device_message", message, room=device_id)
+    if owner_id:
+        socketio.emit("mqtt_message", message, room=owner_id)
+        socketio.emit("device_message", message, room=owner_id)
 
-    firebase_client.buffer_message(message)
+    if message.get("category") not in {"camera_meta", "camera_chunk"}:
+        firebase_client.buffer_message(message)
 
-    parsed = message.get("parsed")
     category = message.get("category")
     capture = None
 
@@ -192,20 +237,30 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
         if normalized_id:
             capture["device_id_norm"] = normalized_id
             capture["device_id_colon"] = _format_mac_colon(normalized_id)
-        socketio.emit("camera_capture", capture)
+        if owner_id:
+            socketio.emit("camera_capture", capture, room=owner_id)
 
         if device_id and capture.get("filename"):
-            _set_last_capture(device_id, capture["filename"])
+            _set_last_capture(device_id, owner_id, capture["filename"])
+            if normalized_id and normalized_id != device_id:
+                _set_last_capture(normalized_id, owner_id, capture["filename"])
 
-            if capture.get("path"):
+            if capture.get("path") and owner_id:
+                content_type = "application/octet-stream"
+                fmt = capture.get("format")
+                if fmt in {"jpg", "jpeg"}:
+                    content_type = "image/jpeg"
+                elif fmt == "bmp":
+                    content_type = "image/bmp"
                 try:
                     with open(capture["path"], "rb") as handle:
                         firebase_client.upload_file(
                             handle,
                             capture["filename"],
-                            "image/jpeg",
+                            content_type,
                             device_id,
-                            None,
+                            owner_id,
+                            log_to_db=False,
                         )
                 except Exception as e:
                     print(f"Błąd uploadu: {e}")
@@ -297,7 +352,8 @@ def dashboard_page():
     devices = firebase_client.list_devices_for_owner(current_user.id)
 
     with device_state_lock:
-        state_snapshot = {k: dict(v) for k, v in device_state.items()}
+        owner_state = device_state.get(current_user.id, {})
+        state_snapshot = {k: dict(v) for k, v in owner_state.items()}
 
     for dev in devices:
         did = dev.get("id")
@@ -348,7 +404,13 @@ def pair_device():
             pass
         if mqtt_client_ref:
             subscribe_device_topics(mqtt_client_ref, claimed_id)
-        flash(f'Urządzenie "{dev_name}" dodane pomyślnie.', "success")
+        if result.get("previous_owner_id") and result.get("previous_owner_id") != current_user.id:
+            flash(
+                f'Urządzenie "{dev_name}" było przypisane do innego konta i zostało przeniesione.',
+                "warning",
+            )
+        else:
+            flash(f'Urządzenie "{dev_name}" dodane pomyślnie.', "success")
     else:
         err = result.get("error", "unknown_error")
         if err == "device_not_found":
@@ -361,6 +423,10 @@ def pair_device():
 @app.route("/device/settings/<device_id>", methods=["POST"])
 @login_required
 def update_settings(device_id):
+    owner_id = firebase_client.resolve_owner_id(device_id)
+    if not owner_id or owner_id != current_user.id:
+        flash("Brak dostępu do tego urządzenia.", "danger")
+        return redirect(url_for("dashboard_page"))
     try:
         config = {
             "soil_min": int(request.form.get("soil_min", 30)),
@@ -371,7 +437,21 @@ def update_settings(device_id):
         }
 
         if mqtt_client_ref:
-            publish_command(mqtt_client_ref, device_id, {"type": "config", "config": config})
+            mqtt_device_id = device_id
+            normalized = _normalize_mac_id(device_id)
+            if normalized and device_id == normalized and ":" in settings.device_token:
+                mqtt_device_id = _format_mac_colon(normalized)
+
+            mqtt_payload = {
+                "soil_min_threshold": config["soil_min"],
+                "soil_max_threshold": config["soil_max"],
+                "water_min_threshold": config["water_min_alert"],
+                "photo_hour": config["photo_hour"],
+            }
+            if config.get("pump_duration"):
+                mqtt_payload["pump_max_seconds"] = config["pump_duration"]
+
+            publish_config(mqtt_client_ref, mqtt_device_id, mqtt_payload)
             flash("Ustawienia wysłane do urządzenia.", "success")
         else:
             flash("Błąd połączenia MQTT - ustawienia zapisane tylko w bazie.", "warning")
@@ -413,6 +493,10 @@ def gallery(device_id):
 @app.route("/healthz", methods=["GET"])
 def healthz():
     return jsonify({"status": "ok", "mqtt": mqtt_client_ref is not None})
+
+@app.route("/api/tz", methods=["GET"])
+def api_timezone():
+    return jsonify({"tz": TZ_VALUE})
 
 @app.route("/api/claim-device", methods=["POST"])
 @login_required
