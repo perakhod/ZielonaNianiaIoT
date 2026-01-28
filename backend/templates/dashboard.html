@@ -39,13 +39,8 @@
                         
                         <div class="camera-card__frame flex-grow-1 position-relative bg-black d-flex align-items-center justify-content-center overflow-hidden" style="min-height: 280px;">
                             
-                            <span class="position-absolute top-0 end-0 m-3 badge bg-dark bg-opacity-75 rounded-pill fw-normal" 
-                                  style="z-index: 10; backdrop-filter: blur(2px);">
-                                <i class="far fa-clock me-1"></i> <span id="capture-time-{{ dev.id }}">{{ dev.last_seen or '--:--' }}</span>
-                            </span>
-
                             <img id="img-{{ dev.id }}" 
-                                 src="{% if dev.last_capture %}/captures/{{ dev.last_capture }}{% else %}https://placehold.co/600x400/111/444?text=Brak+Obrazu{% endif %}" 
+                                 src="{% if dev.last_capture %}/captures/{{ dev.last_capture }}{% else %}data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7{% endif %}" 
                                  class="camera-card__img" 
                                  alt="Kamera">
                             
@@ -77,11 +72,6 @@
                                     <span class="sensor-value-big" id="soil-{{ dev.id }}">{{ dev.telemetry.soil }}</span><span class="sensor-unit">%</span>
                                 </div>
                                 <span class="sensor-label-modern mt-1">Gleba</span>
-                                <div class="progress-mini w-100 mt-2">
-                                    <div class="progress-bar-custom bg-success" 
-                                         style="width: {{ dev.telemetry.soil if dev.telemetry.soil != '--' else 0 }}%;">
-                                    </div>
-                                </div>
                             </div>
                         </div>
 
@@ -128,12 +118,12 @@
 
                     <div class="row g-4 mb-4">
                         <div class="col-md-8">
-                            <div class="card-custom p-4 bg-white h-100 border-0 shadow-sm">
+                            <div class="card-custom p-4 bg-white h-100 border-0 shadow-sm d-flex flex-column">
                                 <div class="d-flex justify-content-between align-items-center mb-3">
                                     <h6 class="fw-bold text-dark m-0"><i class="fas fa-chart-area me-2 text-primary"></i>Historia Pomiarów</h6>
                                     <span class="badge bg-light text-muted">Ostatnia godzina</span>
                                 </div>
-                                <div style="position: relative; height: 200px; width: 100%;">
+                                <div class="flex-grow-1" style="position: relative; width: 100%; min-height: 250px;">
                                     <canvas id="chart-main-{{ dev.id }}"></canvas>
                                 </div>
                             </div>
@@ -216,5 +206,41 @@
     {% endif %}
 </div>
 
-{% include "partials/pair_modal.html" ignore missing %}
+<div class="modal fade" id="pairDeviceModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header bg-watermelon text-white border-0 p-4">
+                <h5 class="modal-title fw-bold font-head"><i class="fas fa-magic me-2"></i>Dodaj Nowe Urządzenie</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <form action="/device/pair" method="POST">
+                    <div class="mb-3">
+                        <label class="form-label text-muted fw-bold small">NAZWA ROŚLINY</label>
+                        <input type="text" name="device_name" class="form-control form-control-lg" placeholder="np. Paprotka w salonie" required>
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label text-muted fw-bold small">IDENTYFIKATOR URZĄDZENIA (MAC/ID)</label>
+                        <div class="input-group">
+                            <span class="input-group-text bg-light border-end-0"><i class="fas fa-fingerprint text-muted"></i></span>
+                            <input type="text" name="device_id" id="device-id-input" class="form-control form-control-lg border-start-0" placeholder="np. A1B2C3D4E5F6" required>
+                        </div>
+                        <div class="form-text mt-2">
+                            <i class="fab fa-bluetooth text-primary me-1"></i> 
+                            Możesz też zeskanować pobliskie urządzenie: 
+                            <button type="button" id="btn-ble-device-id" class="btn btn-sm btn-outline-primary rounded-pill ms-2 fw-bold"
+                                    data-ble-service-uuid="4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+                                    data-ble-mac-char-uuid="beb5483e-36e1-4688-b7f5-ea07361b26a8">
+                                <i class="fas fa-search me-1"></i> Skanuj BLE
+                            </button>
+                        </div>
+                    </div>
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-main btn-lg">Paruj Urządzenie</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}

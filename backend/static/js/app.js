@@ -59,9 +59,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // ---------- Init Charts (Modern Gradient Look) ----------
   document.querySelectorAll("[data-device-id]").forEach((pane) => {
     const deviceId = pane.getAttribute("data-device-id");
-    const deviceToken = pane.getAttribute("data-device-token");
     if (!deviceId) return;
-    if (deviceToken) deviceIdMap[deviceToken] = deviceId;
 
     const canvas = document.getElementById(`chart-main-${deviceId}`);
     const ctx = canvas?.getContext("2d");
@@ -114,7 +112,7 @@ document.addEventListener("DOMContentLoaded", () => {
           },
           options: {
             responsive: true,
-            maintainAspectRatio: false,
+            maintainAspectRatio: false, // KLUCZOWE: pozwala wykresowi wypełnić kontener
             interaction: { mode: "index", intersect: false },
             plugins: {
               legend: {
@@ -140,7 +138,7 @@ document.addEventListener("DOMContentLoaded", () => {
             },
             scales: {
               x: {
-                display: false, // Ukrywamy oś czasu dla czystości
+                display: false,
                 grid: { display: false }
               },
               y_percent: {
@@ -150,14 +148,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 min: 0,
                 max: 100,
                 grid: {
-                  color: "rgba(0,0,0,0.03)", // Bardzo subtelna siatka
+                  color: "rgba(0,0,0,0.03)",
                   drawBorder: false
                 },
                 ticks: { font: { size: 10 }, color: "#9ca3af" }
               },
               y_temp: {
                 type: "linear",
-                display: false, // Ukryta oś Y temperatury
+                display: false,
                 position: "right",
                 min: 0,
                 max: 50,
@@ -184,27 +182,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const label = nowLabel(); // HH:MM
 
-    // Aktualizacja czasu "Ostatnia aktualizacja"
-    safeText(`capture-time-${deviceId}`, nowPretty());
-
     if (topic.includes("telemetry")) {
       const val = typeof data.value === "number" ? data.value : null;
       if (val === null) return;
 
       if (topic.endsWith("soil_moisture")) {
-        // Tekst
         safeText(`soil-${deviceId}`, `${val.toFixed(0)}`);
-        
-        // Pasek postępu (jeśli istnieje w nowym HTML)
         const progressBar = document.querySelector(`#card-soil-${deviceId} .progress-bar-custom`);
         if (progressBar) progressBar.style.width = `${val}%`;
 
-        // Alert wizualny (czerwona ramka)
         const card = document.getElementById(`card-soil-${deviceId}`);
-        if (card && val < 30) card.classList.add("alert-state"); // Zakładam próg 30% jako default
+        if (card && val < 30) card.classList.add("alert-state");
         else if (card) card.classList.remove("alert-state");
 
-        // Wykres
         if (deviceCharts[deviceId]) updateChart(deviceCharts[deviceId], label, { soil: val });
 
       } else if (topic.endsWith("water_level")) {
@@ -215,7 +205,6 @@ document.addEventListener("DOMContentLoaded", () => {
         if (deviceCharts[deviceId]) updateChart(deviceCharts[deviceId], label, { temp: val });
 
       } else if (topic.endsWith("humidity_air")) {
-        // Dodana obsługa wilgotności powietrza
         safeText(`hum-${deviceId}`, `${val.toFixed(0)}`);
 
       } else if (topic.endsWith("illuminance")) {
@@ -236,28 +225,23 @@ document.addEventListener("DOMContentLoaded", () => {
   window.takePhoto = (deviceId) => {
     if (!deviceId) return;
 
-    // Pokaż spinner na obrazku
     const statusEl = document.getElementById(`camera-status-${deviceId}`);
     const btn = document.querySelector(`button[onclick="takePhoto('${deviceId}')"]`);
 
     if (statusEl) statusEl.classList.remove("d-none");
     
-    // Zablokuj przycisk
     if (btn) {
       btn.disabled = true;
       btn.dataset.prevContent = btn.innerHTML;
       btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
     }
 
-    // Wyślij komendę
     window.sendCommand(deviceId, "camera_snapshot");
 
-    // Fallback: przywróć stan przycisku po 10s jeśli nie przyjdzie odpowiedź
     setTimeout(() => {
       const statusEl2 = document.getElementById(`camera-status-${deviceId}`);
       const btn2 = document.querySelector(`button[onclick="takePhoto('${deviceId}')"]`);
       
-      // Jeśli nadal jest spinner (czyli nie przyszło zdjęcie), ukryj go
       if (statusEl2 && !statusEl2.classList.contains("d-none")) {
         statusEl2.classList.add("d-none");
         if (btn2) {
@@ -268,32 +252,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }, 10000);
   };
 
-  // Odbiór zdjęcia z serwera
   socket.on("camera_capture", (capture) => {
     if (!capture || !capture.filename || !capture.device_id) return;
 
     const deviceId = capture.device_id;
-
-    // Podmień źródło obrazka (dodajemy timestamp, żeby uniknąć cache przeglądarki)
     const img = document.getElementById(`img-${deviceId}`);
     if (img) {
       img.src = `/captures/${capture.filename}?t=${Date.now()}`;
     }
 
-    // Ukryj spinner
     const statusEl = document.getElementById(`camera-status-${deviceId}`);
     if (statusEl) statusEl.classList.add("d-none");
 
-    // Odblokuj przycisk
     const btn = document.querySelector(`button[onclick="takePhoto('${deviceId}')"]`);
     if (btn) {
       btn.disabled = false;
       btn.innerHTML = btn.dataset.prevContent || '<i class="fas fa-camera me-1"></i> Zdjęcie';
     }
-
-    // Aktualizuj etykietę czasu na obrazku
-    const timeEl = document.getElementById(`capture-time-${deviceId}`);
-    if (timeEl) timeEl.textContent = nowPretty();
   });
 
   // ---------- BLE Pairing Logic (Web Bluetooth) ----------
@@ -335,10 +310,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const decoder = new TextDecoder("utf-8");
       let text = decoder.decode(value.buffer);
-      // Usuwamy nulle i białe znaki
       text = text.replace(/\0/g, "").trim(); 
       
-      // Fallback: jeśli tekst jest pusty/dziwny, spróbuj hex
       if (!text || text.length < 5) {
          const bytes = new Uint8Array(value.buffer);
          text = Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
