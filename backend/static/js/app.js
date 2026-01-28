@@ -157,6 +157,49 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
+    async function readDeviceIdFromBle() {
+        const statusEl = document.getElementById("ble-device-id-status");
+        const inputEl = document.getElementById("device-id-input");
+        if (!inputEl) return;
+
+        if (!navigator.bluetooth) {
+            if (statusEl) statusEl.innerText = "Web Bluetooth niedostępne w tej przeglądarce.";
+            alert("Twoja przeglądarka nie obsługuje Web Bluetooth (użyj Chrome/Edge na HTTPS).");
+            return;
+        }
+
+        try {
+            if (statusEl) statusEl.innerText = "Łączenie z urządzeniem...";
+
+            const device = await navigator.bluetooth.requestDevice({
+                filters: [{ services: [0xFFF0] }],
+                optionalServices: [0xFFF0]
+            });
+
+            const server = await device.gatt.connect();
+            const service = await server.getPrimaryService(0xFFF0);
+            const characteristic = await service.getCharacteristic(0xFFF4);
+            const value = await characteristic.readValue();
+
+            const decoder = new TextDecoder("utf-8");
+            const mac = decoder.decode(value.buffer).trim();
+            if (!mac) {
+                throw new Error("Pusta wartość MAC");
+            }
+
+            inputEl.value = mac;
+            if (statusEl) statusEl.innerText = `Odczytano MAC: ${mac}`;
+        } catch (err) {
+            if (statusEl) statusEl.innerText = "Błąd odczytu MAC przez BLE.";
+            alert(`Nie udało się odczytać MAC: ${err.message || err}`);
+        }
+    }
+
+    const bleBtn = document.getElementById("btn-ble-device-id");
+    if (bleBtn) {
+        bleBtn.addEventListener("click", readDeviceIdFromBle);
+    }
+
     // Expose command sender for inline onclick handlers in templates.
     window.sendCommand = (deviceId, command, extra = {}) => {
         if (!deviceId || !command) return;

@@ -33,7 +33,7 @@ class FirebaseClient:
 
     def _init_app(self) -> None:
         if firebase_admin._apps:
-            self._db = firestore.client()
+            self._db = firestore.client(database_id='data')
             if self._settings.firebase_storage_bucket:
                 self._bucket = storage.bucket()
             self._ready = True
@@ -53,7 +53,7 @@ class FirebaseClient:
         else:
             firebase_admin.initialize_app(cred)
             
-        self._db = firestore.client()
+        self._db = firestore.client(database_id='data')
         if self._settings.firebase_storage_bucket:
             self._bucket = storage.bucket()
         self._ready = True

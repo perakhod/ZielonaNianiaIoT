@@ -32,6 +32,7 @@
 #include "app_camera.h"
 #include "app_sht3x.h"
 #include "bh1750.h"
+#include "app_offline_queue.h"
 
 #include "app_config.h"
 #include "app_ble_config.h"
@@ -749,6 +750,7 @@ static void wifi_init(void)
 void app_main(void)
 {
     ESP_ERROR_CHECK(app_config_init_nvs());
+    ESP_ERROR_CHECK(offline_queue_init());
 
 #if !APP_CAMERA_ONLY
     xTaskCreate(led_task, "led_task", 2048, NULL, 5, NULL);
@@ -788,12 +790,15 @@ void app_main(void)
 #endif
     wifi_init();
 
-    xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT,
-                        pdFALSE, pdFALSE, portMAX_DELAY);
-
-    timezone_sync_from_server();
-    time_sync_start();
-    time_sync_wait();
+    EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT,
+                                          pdFALSE, pdFALSE, pdMS_TO_TICKS(10000));
+    if ((bits & WIFI_CONNECTED_BIT) == 0) {
+        ESP_LOGW(TAG, "WiFi not connected yet - running offline buffer mode");
+    } else {
+        timezone_sync_from_server();
+        time_sync_start();
+        time_sync_wait();
+    }
 
     mqtt_app_start();
 

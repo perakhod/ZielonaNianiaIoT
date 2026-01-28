@@ -192,7 +192,13 @@
                     </div>
                     <div class="mb-4">
                         <label class="font-nunito fw-bold small text-muted">ID URZĄDZENIA (Z NAKLEJKI)</label>
-                        <input type="text" name="device_id" class="form-control bg-light border-0 rounded-pill py-2 px-3" required>
+                        <input type="text" id="device-id-input" name="device_id" class="form-control bg-light border-0 rounded-pill py-2 px-3" required>
+                        <div class="d-flex align-items-center mt-2 gap-2">
+                            <button type="button" id="btn-ble-device-id" class="btn btn-outline-green rounded-pill px-3 py-1 font-nunito fw-bold">
+                                <i class="fas fa-bluetooth-b me-1"></i> Pobierz MAC z BLE
+                            </button>
+                            <small id="ble-device-id-status" class="text-muted font-nunito"></small>
+                        </div>
                         <div class="alert alert-warning rounded-4 mt-3 py-2 px-3 d-flex align-items-center">
                             <i class="fas fa-info-circle fs-4 me-3"></i>
                             <small class="font-nunito lh-sm">

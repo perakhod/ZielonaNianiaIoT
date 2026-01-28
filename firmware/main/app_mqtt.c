@@ -13,6 +13,7 @@
 #include "esp_mac.h"
 #include "esp_system.h"
 #include "mbedtls/sha256.h"
+#include "app_offline_queue.h"
 
 static const char *TAG = "MQTT";
 static esp_mqtt_client_handle_t client = NULL;
@@ -20,6 +21,7 @@ static char current_pump_state[8] = "off";
 
 static mqtt_buzzer_cb_t s_buzzer_cb = NULL;
 static mqtt_camera_cb_t s_camera_cb = NULL;
+static bool s_mqtt_connected = false;
 
 void mqtt_register_buzzer_cb(mqtt_buzzer_cb_t cb) { s_buzzer_cb = cb; }
 void mqtt_register_camera_cb(mqtt_camera_cb_t cb) { s_camera_cb = cb; }
@@ -567,14 +569,13 @@ static void mqtt_publish_status(void) {
         return;
     }
 
-    msg_id = esp_mqtt_client_publish(client,
-                                     MQTT_TOPIC_TELEMETRY_STATUS,
-                                     payload,
-                                     len,
-                                     1,
-                                     0);
-    ESP_LOGI(TAG, "Status published, msg_id=%d, payload=%s",
-             msg_id, payload);
+    if (!s_mqtt_connected ||
+        esp_mqtt_client_publish(client, MQTT_TOPIC_TELEMETRY_STATUS, payload, len, 1, 0) == -1) {
+        offline_queue_enqueue(MQTT_TOPIC_TELEMETRY_STATUS, payload);
+        ESP_LOGI(TAG, "Status queued offline");
+        return;
+    }
+    ESP_LOGI(TAG, "Status published, payload=%s", payload);
 }
 
 static void mqtt_publish_value_float(const char *topic, float value) {
@@ -599,7 +600,12 @@ static void mqtt_publish_value_float(const char *topic, float value) {
     }
 
     msg_id = esp_mqtt_client_publish(client, topic, payload, len, 1, 0);
-    ESP_LOGI(TAG, "Telemetry published, msg_id=%d, topic=%s", msg_id, topic);
+    if (!s_mqtt_connected || msg_id == -1) {
+        offline_queue_enqueue(topic, payload);
+        ESP_LOGI(TAG, "Telemetry queued offline, topic=%s", topic);
+        return;
+    }
+    ESP_LOGI(TAG, "Telemetry published, topic=%s", topic);
 }
 
 static void mqtt_publish_value_int(const char *topic, int value) {
@@ -624,7 +630,12 @@ static void mqtt_publish_value_int(const char *topic, int value) {
     }
 
     msg_id = esp_mqtt_client_publish(client, topic, payload, len, 1, 0);
-    ESP_LOGI(TAG, "Telemetry published, msg_id=%d, topic=%s", msg_id, topic);
+    if (!s_mqtt_connected || msg_id == -1) {
+        offline_queue_enqueue(topic, payload);
+        ESP_LOGI(TAG, "Telemetry queued offline, topic=%s", topic);
+        return;
+    }
+    ESP_LOGI(TAG, "Telemetry published, topic=%s", topic);
 }
 
 static void mqtt_publish_kv_string(const char *topic, const char *key, const char *value) {
@@ -650,7 +661,12 @@ static void mqtt_publish_kv_string(const char *topic, const char *key, const cha
     }
 
     msg_id = esp_mqtt_client_publish(client, topic, payload, len, 1, 0);
-    ESP_LOGI(TAG, "Telemetry published, msg_id=%d, topic=%s", msg_id, topic);
+    if (!s_mqtt_connected || msg_id == -1) {
+        offline_queue_enqueue(topic, payload);
+        ESP_LOGI(TAG, "Telemetry queued offline, topic=%s", topic);
+        return;
+    }
+    ESP_LOGI(TAG, "Telemetry published, topic=%s", topic);
 }
 
 static void handle_config_message(const char *data, int len) {
@@ -1053,14 +1069,17 @@ static void mqtt_event_handler_cb(esp_mqtt_event_handle_t event) {
     switch (event->event_id) {
         case MQTT_EVENT_CONNECTED:
             ESP_LOGI(TAG, "MQTT connected");
+            s_mqtt_connected = true;
             
             esp_mqtt_client_subscribe(client_local, MQTT_TOPIC_CONFIG_ALL, 1);
             esp_mqtt_client_subscribe(client_local, MQTT_TOPIC_COMMAND_ALL, 1);
             ESP_LOGI(TAG, "Subscribed to %s and %s", MQTT_TOPIC_CONFIG_ALL, MQTT_TOPIC_COMMAND_ALL);
+            offline_queue_flush(client_local);
             break;
 
         case MQTT_EVENT_DISCONNECTED:
             ESP_LOGW(TAG, "MQTT disconnected");
+            s_mqtt_connected = false;
             break;
 
         case MQTT_EVENT_DATA: {
@@ -1154,14 +1173,13 @@ void mqtt_publish_telemetry(int soil_moisture, int water_level,
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build soil_moisture JSON");
     } else {
-        msg_id = esp_mqtt_client_publish(client,
-                                         MQTT_TOPIC_TELEMETRY_SOIL,
-                                         payload,
-                                         len,
-                                         1,  // QoS 1
-                                         0); // retain 0
-        ESP_LOGI(TAG, "Soil moisture published, msg_id=%d, payload=%s",
-                 msg_id, payload);
+        msg_id = esp_mqtt_client_publish(client, MQTT_TOPIC_TELEMETRY_SOIL, payload, len, 1, 0);
+        if (!s_mqtt_connected || msg_id == -1) {
+            offline_queue_enqueue(MQTT_TOPIC_TELEMETRY_SOIL, payload);
+            ESP_LOGI(TAG, "Soil moisture queued offline");
+        } else {
+            ESP_LOGI(TAG, "Soil moisture published, payload=%s", payload);
+        }
     }
 
     get_timestamp_iso(ts_iso, sizeof(ts_iso));
@@ -1172,14 +1190,13 @@ void mqtt_publish_telemetry(int soil_moisture, int water_level,
     if (len <= 0 || len >= (int)sizeof(payload)) {
         ESP_LOGE(TAG, "Failed to build water_level JSON");
     } else {
-        msg_id = esp_mqtt_client_publish(client,
-                                         MQTT_TOPIC_TELEMETRY_WATER,
-                                         payload,
-                                         len,
-                                         1,
-                                         0);
-        ESP_LOGI(TAG, "Water level published, msg_id=%d, payload=%s",
-                 msg_id, payload);
+        msg_id = esp_mqtt_client_publish(client, MQTT_TOPIC_TELEMETRY_WATER, payload, len, 1, 0);
+        if (!s_mqtt_connected || msg_id == -1) {
+            offline_queue_enqueue(MQTT_TOPIC_TELEMETRY_WATER, payload);
+            ESP_LOGI(TAG, "Water level queued offline");
+        } else {
+            ESP_LOGI(TAG, "Water level published, payload=%s", payload);
+        }
     }
 
     mqtt_publish_status();
@@ -1234,7 +1251,12 @@ void mqtt_publish_telemetry_camera_state(const char *state, const char *request_
     }
 
     msg_id = esp_mqtt_client_publish(client, MQTT_TOPIC_TELEMETRY_CAMERA, payload, len, 1, 0);
-    ESP_LOGI(TAG, "Camera telemetry published, msg_id=%d, payload=%s", msg_id, payload);
+    if (!s_mqtt_connected || msg_id == -1) {
+        offline_queue_enqueue(MQTT_TOPIC_TELEMETRY_CAMERA, payload);
+        ESP_LOGI(TAG, "Camera telemetry queued offline");
+    } else {
+        ESP_LOGI(TAG, "Camera telemetry published, payload=%s", payload);
+    }
 }
 
 void mqtt_publish_camera_chunk(const char *request_id, int index, const char *data_base64) {
@@ -1271,7 +1293,12 @@ void mqtt_publish_camera_chunk(const char *request_id, int index, const char *da
                                          len,
                                          1,
                                          0);
-    ESP_LOGI(TAG, "Camera chunk published, msg_id=%d index=%d", msg_id, index);
+    if (!s_mqtt_connected || msg_id == -1) {
+        offline_queue_enqueue(MQTT_TOPIC_TELEMETRY_CAMERA_CHUNK, payload);
+        ESP_LOGI(TAG, "Camera chunk queued offline index=%d", index);
+    } else {
+        ESP_LOGI(TAG, "Camera chunk published, msg_id=%d index=%d", msg_id, index);
+    }
     free(payload);
 }
 

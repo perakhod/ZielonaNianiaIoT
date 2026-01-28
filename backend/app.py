@@ -107,9 +107,18 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
         socketio.emit("camera_capture", capture)
         if device_id and capture.get("filename"):
             _set_last_capture(device_id, capture["filename"])
-        # Opcjonalnie: automatyczny upload do Firebase Storage
-        # with open(capture['path'], 'rb') as f:
-        #     firebase_client.upload_file(f, capture['filename'], 'image/jpeg', device_id, None)
+        if capture.get("path") and capture.get("filename"):
+            try:
+                with open(capture["path"], "rb") as handle:
+                    firebase_client.upload_file(
+                        handle,
+                        capture["filename"],
+                        "image/jpeg",
+                        device_id,
+                        None,
+                    )
+            except OSError:
+                pass
 
 # --- ROUTING (WIDOKI) ---
 
