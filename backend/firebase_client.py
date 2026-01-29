@@ -412,6 +412,63 @@ class FirebaseClient:
 
         return payload
 
+    def list_device_uploads(
+        self,
+        owner_id: str,
+        device_id: str,
+        limit: int = 100,
+    ) -> list[Dict[str, Any]]:
+        if not self._ready or not self._bucket:
+            return []
+        if not owner_id or not device_id:
+            return []
+
+        prefix = f"uploads/{owner_id}/{device_id}/"
+        photos: list[Dict[str, Any]] = []
+        try:
+            for blob in self._bucket.list_blobs(prefix=prefix):
+                name = blob.name or ""
+                filename = name.split("/")[-1]
+                lower = filename.lower()
+                if not lower.endswith((".jpg", ".jpeg", ".png", ".bmp", ".webp")):
+                    continue
+
+                ts = None
+                if "_" in filename:
+                    ts_str = filename.split("_", 1)[0]
+                    try:
+                        ts = float(ts_str)
+                    except ValueError:
+                        ts = None
+
+                if ts is None:
+                    created = getattr(blob, "time_created", None)
+                    if created:
+                        ts = created.timestamp()
+
+                ts_value = ts or 0.0
+                date_str = ""
+                if ts_value:
+                    date_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(ts_value))
+
+                photos.append(
+                    {
+                        "filename": filename,
+                        "path": name,
+                        "url": blob.public_url,
+                        "ts": ts_value,
+                        "date": date_str,
+                    }
+                )
+        except Exception as e:
+            print(f"[Firebase] Błąd listowania uploadów: {e}")
+            return []
+
+        photos.sort(key=lambda x: x.get("ts", 0.0), reverse=True)
+        if limit:
+            return photos[:limit]
+        return photos
+
     # ---------------------------
     # Devices: claim / unclaim / list
     # ---------------------------

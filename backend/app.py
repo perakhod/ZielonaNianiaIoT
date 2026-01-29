@@ -24,6 +24,14 @@ from user_model import User
 
 settings = get_settings()
 TZ_VALUE = os.getenv("TZ_VALUE", "CET-1CEST,M3.5.0/2,M10.5.0/3")
+DEFAULT_CONFIG = {
+    "soil_min": 30,
+    "soil_max": 80,
+    "pump_duration": 3,
+    "photo_hour": 12,
+    "water_min_alert": 10,
+}
+DEFAULT_WATER_MAX_DELTA = 10
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "sekretny_klucz_zmien_go_na_produkcji")
@@ -374,7 +382,12 @@ def dashboard_page():
             "light": live_data.get("light", "--"),
         }
 
-    return render_template("dashboard.html", devices=devices, user=current_user)
+        if firebase_client.ready:
+            latest = firebase_client.list_device_uploads(current_user.id, did, limit=1)
+            if latest:
+                dev["last_capture_url"] = latest[0].get("url")
+
+    return render_template("dashboard.html", devices=devices, user=current_user, defaults=DEFAULT_CONFIG)
 
 @app.route("/captures/<path:filename>")
 @login_required
@@ -429,12 +442,29 @@ def update_settings(device_id):
         return redirect(url_for("dashboard_page"))
     try:
         config = {
-            "soil_min": int(request.form.get("soil_min", 30)),
-            "soil_max": int(request.form.get("soil_max", 80)),
-            "pump_duration": int(request.form.get("pump_duration", 3)),
-            "photo_hour": int(request.form.get("photo_hour", 12)),
-            "water_min_alert": int(request.form.get("water_min_alert", 10)),
+            "soil_min": int(request.form.get("soil_min", DEFAULT_CONFIG["soil_min"])),
+            "soil_max": int(request.form.get("soil_max", DEFAULT_CONFIG["soil_max"])),
+            "pump_duration": int(request.form.get("pump_duration", DEFAULT_CONFIG["pump_duration"])),
+            "photo_hour": int(request.form.get("photo_hour", DEFAULT_CONFIG["photo_hour"])),
+            "water_min_alert": int(request.form.get("water_min_alert", DEFAULT_CONFIG["water_min_alert"])),
         }
+        errors = []
+        if not (0 <= config["soil_min"] <= 100):
+            errors.append("Wilgotność gleby (min) musi być w zakresie 0–100.")
+        if not (0 <= config["soil_max"] <= 100):
+            errors.append("Wilgotność gleby (max) musi być w zakresie 0–100.")
+        if config["soil_max"] <= config["soil_min"]:
+            errors.append("Wilgotność gleby: max musi być większe od min.")
+        if not (0 <= config["water_min_alert"] <= 99):
+            errors.append("Alarm wody musi być w zakresie 0–99.")
+        if not (0 <= config["photo_hour"] <= 23):
+            errors.append("Godzina zdjęcia musi być w zakresie 0–23.")
+        if config["pump_duration"] <= 0:
+            errors.append("Czas pompy musi być większy od 0.")
+        if errors:
+            for err in errors:
+                flash(err, "danger")
+            return redirect(url_for("dashboard_page"))
 
         if mqtt_client_ref:
             mqtt_device_id = device_id
@@ -442,10 +472,16 @@ def update_settings(device_id):
             if normalized and device_id == normalized and ":" in settings.device_token:
                 mqtt_device_id = _format_mac_colon(normalized)
 
+            water_max_threshold = min(config["water_min_alert"] + DEFAULT_WATER_MAX_DELTA, 100)
+            if water_max_threshold <= config["water_min_alert"]:
+                flash("Alarm wody: wartość max musi być większa od min.", "danger")
+                return redirect(url_for("dashboard_page"))
+
             mqtt_payload = {
                 "soil_min_threshold": config["soil_min"],
                 "soil_max_threshold": config["soil_max"],
                 "water_min_threshold": config["water_min_alert"],
+                "water_max_threshold": water_max_threshold,
                 "photo_hour": config["photo_hour"],
             }
             if config.get("pump_duration"):
@@ -469,23 +505,29 @@ def update_settings(device_id):
 @app.route("/gallery/<device_id>")
 @login_required
 def gallery(device_id):
-    try:
-        all_files = os.listdir(settings.captures_dir)
-    except FileNotFoundError:
-        all_files = []
+    device_photos = firebase_client.list_device_uploads(
+        current_user.id,
+        device_id,
+        limit=200,
+    )
 
-    device_photos = []
-    for f in all_files:
-        if f.lower().endswith((".jpg", ".jpeg", ".bmp", ".png")):
-            ts_str = f.split("_")[0]
-            try:
-                ts = float(ts_str)
-                date_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
-                device_photos.append({"filename": f, "date": date_str, "ts": ts})
-            except ValueError:
-                continue
+    if not device_photos:
+        try:
+            all_files = os.listdir(settings.captures_dir)
+        except FileNotFoundError:
+            all_files = []
 
-    device_photos.sort(key=lambda x: x["ts"], reverse=True)
+        for f in all_files:
+            if f.lower().endswith((".jpg", ".jpeg", ".bmp", ".png")):
+                ts_str = f.split("_")[0]
+                try:
+                    ts = float(ts_str)
+                    date_str = time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+                    device_photos.append({"filename": f, "date": date_str, "ts": ts})
+                except ValueError:
+                    continue
+
+        device_photos.sort(key=lambda x: x["ts"], reverse=True)
     return render_template("gallery.html", photos=device_photos, device_id=device_id)
 
 

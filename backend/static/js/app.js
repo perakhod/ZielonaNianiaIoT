@@ -21,11 +21,28 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const deviceCharts = {};
+  const deviceThresholds = {};
+  const soilAlertState = {};
 
   // ---------- Helpers ----------
   function safeText(id, value) {
     const el = document.getElementById(id);
     if (el) el.innerText = value;
+  }
+
+  function parseThreshold(value, fallback) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+
+  function normalizeSoilThresholds(min, max) {
+    if (!Number.isFinite(min)) min = 30;
+    if (!Number.isFinite(max)) max = 80;
+    if (max <= min) {
+      console.warn("[thresholds] invalid soil thresholds, using defaults:", { min, max });
+      return { min: 30, max: 80 };
+    }
+    return { min, max };
   }
 
   function nowLabel() {
@@ -59,6 +76,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const deviceToken = pane.getAttribute("data-device-token");
     if (!deviceId) return;
     if (deviceToken) deviceIdMap[deviceToken] = deviceId;
+
+    const soilMin = parseThreshold(pane.getAttribute("data-soil-min"), 30);
+    const soilMax = parseThreshold(pane.getAttribute("data-soil-max"), 80);
+    deviceThresholds[deviceId] = normalizeSoilThresholds(soilMin, soilMax);
+    soilAlertState[deviceId] = null;
 
     const canvas = document.getElementById(`chart-main-${deviceId}`);
     const ctx = canvas?.getContext("2d");
@@ -124,8 +146,6 @@ document.addEventListener("DOMContentLoaded", () => {
       console.warn("[chart] Chart.js missing or canvas not found for", deviceId);
     }
 
-    // Start gallery strip
-    loadGallery(deviceId).catch(() => {});
   });
 
   // ---------- MQTT messages ----------
@@ -156,8 +176,17 @@ document.addEventListener("DOMContentLoaded", () => {
       if (topic.endsWith("soil_moisture")) {
         safeText(`soil-${deviceId}`, `${val.toFixed(0)}%`);
         const card = document.getElementById(`card-soil-${deviceId}`);
-        if (card && val < 30) card.classList.add("alert-state");
-        else if (card) card.classList.remove("alert-state");
+        const thresholds = deviceThresholds[deviceId] || { min: 30, max: 80 };
+        let alertState = soilAlertState[deviceId];
+        if (alertState === null || alertState === undefined) {
+          alertState = val < thresholds.min;
+        } else if (alertState && val >= thresholds.max) {
+          alertState = false;
+        } else if (!alertState && val < thresholds.min) {
+          alertState = true;
+        }
+        soilAlertState[deviceId] = alertState;
+        if (card) card.classList.toggle("alert-state", Boolean(alertState));
 
         if (deviceCharts[deviceId]) updateChart(deviceCharts[deviceId], label, { soil: val });
       } else if (topic.endsWith("water_level")) {
@@ -187,45 +216,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (img) {
         img.src = `/captures/${capture.filename}?t=${Date.now()}`;
       }
-      loadGallery(deviceId).catch(() => {});
     }
   });
-
-  // ---------- Gallery strip (hackathon mode: fetch HTML, parse images) ----------
-  async function loadGallery(deviceId) {
-    const strip = document.getElementById(`gallery-strip-${deviceId}`);
-    if (!strip) return;
-
-    try {
-      const response = await fetch(`/gallery/${deviceId}`, { cache: "no-store" });
-      const html = await response.text();
-      const parser = new DOMParser();
-      const doc = parser.parseFromString(html, "text/html");
-      const images = doc.querySelectorAll(".gallery-card img");
-
-      strip.innerHTML = "";
-
-      if (!images.length) {
-        strip.innerHTML = '<small class="text-muted p-2">Brak zdjęć w historii</small>';
-        return;
-      }
-
-      for (let i = 0; i < Math.min(images.length, 6); i++) {
-        const src = images[i].getAttribute("src") || images[i].src;
-        const thumb = document.createElement("img");
-        thumb.src = src;
-        thumb.className = "gallery-thumb";
-        thumb.onclick = () => {
-          const mainImg = document.getElementById(`img-${deviceId}`);
-          if (mainImg) mainImg.src = src;
-        };
-        strip.appendChild(thumb);
-      }
-    } catch (e) {
-      console.error("[gallery] load failed:", e);
-      strip.innerHTML = '<small class="text-danger p-2">Błąd ładowania galerii</small>';
-    }
-  }
 
   // ---------- Commands ----------
   window.sendCommand = (deviceId, command, extra = {}) => {

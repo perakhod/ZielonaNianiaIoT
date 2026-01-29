@@ -13,11 +13,13 @@ from typing import Any, Dict
 import paho.mqtt.client as mqtt
 
 # parametry połączenia z brokerem do ustawienia
-BROKER_HOST = "10.49.161.171"
-BROKER_PORT = 1883
-MQTT_USER = "b4ad95e3decba61fb2f13bdd7f360fff7ce009e833eece72ba4587c59812cee6"
-MQTT_PASS = "iot2026"
-DEVICE_TOKEN = "80B54EC6A5FC"
+BROKER_HOST = os.getenv("MQTT_HOST", "10.49.161.171")
+BROKER_PORT = int(os.getenv("MQTT_PORT", "1883") or 1883)
+MQTT_USER = os.getenv("MQTT_USER", "b4ad95e3decba61fb2f13bdd7f360fff7ce009e833eece72ba4587c59812cee6")
+MQTT_PASS = os.getenv("MQTT_PASS", "iot2026")
+DEVICE_TOKEN = os.getenv("DEVICE_TOKEN", "80B54EC6A5FC")
+
+DEFAULT_WATER_MAX_DELTA = 10
 
 MQTT_TOPIC_BASE = f"devices/{DEVICE_TOKEN}"
 
@@ -396,7 +398,7 @@ def send_config(client: mqtt.Client, payload: Dict[str, Any],
 def run_cli(client: mqtt.Client):
     print("Commands: pump on | pump off | refresh | buzzer beep <ms> | "
           "camera snapshot | config interval <s> | "
-          "config thresholds <soil_min> <soil_max> <water_min> <water_max> | "
+          "config thresholds <soil_min> <soil_max> <water_min> [water_max] | "
           "mode monitor | show | quit")
     while True:
         raw_cmd = input("> ").strip()
@@ -438,16 +440,24 @@ def run_cli(client: mqtt.Client):
                     continue
                 send_config(client, {"telemetry_interval_s": seconds})
                 continue
-            if subcmd == "thresholds" and len(tokens_lower) == 6:
+            if subcmd == "thresholds" and len(tokens_lower) in (5, 6):
                 soil_min = parse_int_arg(tokens[2], "soil_min_threshold", min_value=0, max_value=100)
                 soil_max = parse_int_arg(tokens[3], "soil_max_threshold", min_value=0, max_value=100)
                 water_min = parse_int_arg(tokens[4], "water_min_threshold", min_value=0, max_value=100)
-                water_max = parse_int_arg(tokens[5], "water_max_threshold", min_value=0, max_value=100)
-                if None in (soil_min, soil_max, water_min, water_max):
+                water_max = None
+                if len(tokens_lower) == 6:
+                    water_max = parse_int_arg(tokens[5], "water_max_threshold", min_value=0, max_value=100)
+                if None in (soil_min, soil_max, water_min) or (len(tokens_lower) == 6 and water_max is None):
                     continue
                 if soil_max <= soil_min:
                     print("Invalid thresholds: soil_max_threshold must be > soil_min_threshold")
                     continue
+                if water_max is None:
+                    if water_min >= 100:
+                        print("Invalid thresholds: water_min_threshold must be < 100 when water_max is omitted")
+                        continue
+                    water_max = min(water_min + DEFAULT_WATER_MAX_DELTA, 100)
+                    print(f"Using water_max_threshold={water_max}")
                 if water_max <= water_min:
                     print("Invalid thresholds: water_max_threshold must be > water_min_threshold")
                     continue

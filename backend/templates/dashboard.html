@@ -69,7 +69,9 @@
              id="pills-{{ dev.dom_id }}"
              role="tabpanel"
              data-device-id="{{ dev.dom_id }}"
-             data-device-token="{{ dev.id }}">
+             data-device-token="{{ dev.id }}"
+             data-soil-min="{{ dev.config.soil_min|default(defaults.soil_min) }}"
+             data-soil-max="{{ dev.config.soil_max|default(defaults.soil_max) }}">
 
             <!-- Device header + actions -->
             <div class="d-flex flex-column flex-lg-row justify-content-between align-items-start align-items-lg-center gap-2 mb-3">
@@ -105,7 +107,9 @@
                 <div class="col-lg-5">
                     <div class="card-custom p-3">
                         <div class="camera-feed-container mb-3 shadow-sm">
-                            {% if dev.last_capture %}
+                            {% if dev.last_capture_url %}
+                                <img id="img-{{ dev.dom_id }}" src="{{ dev.last_capture_url }}" class="img-fluid" alt="Ostatnie ujęcie">
+                            {% elif dev.last_capture %}
                                 <img id="img-{{ dev.dom_id }}" src="/captures/{{ dev.last_capture }}" class="img-fluid" alt="Ostatnie ujęcie">
                             {% else %}
                                 <img id="img-{{ dev.dom_id }}" src="https://placehold.co/800x600/f0f0f0/999999?text=Oczekiwanie+na+zdjęcie" class="img-fluid" alt="Brak zdjęcia">
@@ -119,13 +123,10 @@
                             </div>
                         </div>
 
-                        <h6 class="text-muted fw-bold small mb-2 text-uppercase">Ostatnie zdjęcia</h6>
-                        <div class="gallery-strip mb-3" id="gallery-strip-{{ dev.dom_id }}"></div>
-
                         <div class="d-grid gap-2">
-                            <button onclick="sendCommand('{{ dev.id }}', 'pump', {duration: '{{ dev.config.pump_duration|default(3) }}' })"
+                            <button onclick="sendCommand('{{ dev.id }}', 'pump', {duration: '{{ dev.config.pump_duration|default(defaults.pump_duration) }}' })"
                                     class="btn btn-main py-3 shadow-sm">
-                                <i class="fas fa-faucet me-2"></i>Uruchom pompę ({{ dev.config.pump_duration|default(3) }}s)
+                                <i class="fas fa-faucet me-2"></i>Uruchom pompę ({{ dev.config.pump_duration|default(defaults.pump_duration) }}s)
                             </button>
 
                             <button onclick="sendCommand('{{ dev.id }}', 'telemetry_refresh')"
@@ -209,24 +210,24 @@
                                     <label class="form-label small fw-bold text-muted">WILGOTNOŚĆ GLEBY (%)</label>
                                     <div class="input-group">
                                         <input type="number" name="soil_min" class="form-control" placeholder="Min"
-                                               value="{{ dev.config.soil_min|default(30) }}">
+                                               value="{{ dev.config.soil_min|default(defaults.soil_min) }}">
                                         <span class="input-group-text">do</span>
                                         <input type="number" name="soil_max" class="form-control" placeholder="Max"
-                                               value="{{ dev.config.soil_max|default(80) }}">
+                                               value="{{ dev.config.soil_max|default(defaults.soil_max) }}">
                                     </div>
                                 </div>
 
                                 <div class="col-md-6">
                                     <label class="form-label small fw-bold text-muted">ALARM WODY (%)</label>
                                     <input type="number" name="water_min_alert" class="form-control"
-                                           value="{{ dev.config.water_min_alert|default(10) }}">
+                                           value="{{ dev.config.water_min_alert|default(defaults.water_min_alert) }}">
                                 </div>
 
                                 <div class="col-md-6">
                                     <label class="form-label small fw-bold text-muted">GODZINA ZDJĘCIA</label>
                                     <select name="photo_hour" class="form-select">
                                         {% for h in range(24) %}
-                                        <option value="{{ h }}" {% if dev.config.photo_hour|default(12) == h %}selected{% endif %}>
+                                        <option value="{{ h }}" {% if dev.config.photo_hour|default(defaults.photo_hour) == h %}selected{% endif %}>
                                             {{ "%02d"|format(h) }}:00
                                         </option>
                                         {% endfor %}
@@ -236,7 +237,7 @@
                                 <div class="col-md-6">
                                     <label class="form-label small fw-bold text-muted">CZAS POMPY (S)</label>
                                     <input type="number" name="pump_duration" class="form-control"
-                                           value="{{ dev.config.pump_duration|default(3) }}">
+                                           value="{{ dev.config.pump_duration|default(defaults.pump_duration) }}">
                                 </div>
 
                                 <div class="col-12 mt-3">
