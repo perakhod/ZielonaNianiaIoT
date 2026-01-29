@@ -5,14 +5,13 @@ import os
 import re
 import threading
 import time
-import requests  # Do REST API
+import requests
 from typing import Any, Dict, Optional
 
 import firebase_admin
 from firebase_admin import credentials, firestore, storage, auth
 
 from config import Settings
-
 
 class FirebaseClient:
     def __init__(self, settings: Settings) -> None:
@@ -36,7 +35,6 @@ class FirebaseClient:
         return self._ready
 
     def _init_app(self) -> None:
-        # Jeśli app już zainicjalizowany (np. reloader / testy)
         if firebase_admin._apps:
             self._db = firestore.client(database_id="data")
             if self._settings.firebase_storage_bucket:
@@ -62,10 +60,6 @@ class FirebaseClient:
         if self._settings.firebase_storage_bucket:
             self._bucket = storage.bucket()
         self._ready = True
-
-    # ---------------------------
-    # AUTH (Firebase Auth)
-    # ---------------------------
 
     def create_user(self, email: str, password: str) -> Dict[str, Any]:
         """Tworzy użytkownika w Firebase Auth używając Admin SDK."""
@@ -109,10 +103,6 @@ class FirebaseClient:
             return {"uid": user.uid, "email": user.email}
         except Exception:
             return None
-
-    # ---------------------------
-    # Helpers: MAC / owner cache
-    # ---------------------------
 
     def _normalize_mac(self, mac: Optional[str]) -> Optional[str]:
         if not mac:
@@ -271,10 +261,6 @@ class FirebaseClient:
 
         return None
 
-    # ---------------------------
-    # Messages buffering / saving
-    # ---------------------------
-
     def _bucket_for_category(self, category: str) -> str:
         if category in {"camera_meta", "camera_chunk"}:
             return "camera"
@@ -306,7 +292,6 @@ class FirebaseClient:
             messages = list(self._buffer)
             self._buffer.clear()
 
-        # Pobierz ownerów dla device_ids, żeby nie pytać per message
         device_ids = {msg.get("device_id") for msg in messages if msg.get("device_id")}
         owner_map: Dict[str, Optional[str]] = {}
 
@@ -341,7 +326,6 @@ class FirebaseClient:
             category = message.get("category") or "unknown"
             bucket = self._bucket_for_category(category)
 
-            # Historia urządzenia per user
             doc_ref = (
                 self._db.collection("users")
                 .document(owner_id)
@@ -353,7 +337,6 @@ class FirebaseClient:
             batch.set(doc_ref, message)
             written += 1
 
-            # last_seen w devices (opcjonalnie)
             if category == "telemetry":
                 device_ref = self._db.collection("devices").document(device_id)
                 batch.set(device_ref, {"last_seen": firestore.SERVER_TIMESTAMP}, merge=True)
@@ -364,10 +347,6 @@ class FirebaseClient:
         except Exception as e:
             print(f"[Firebase] Błąd zapisu batcha: {e}")
             return 0
-
-    # ---------------------------
-    # Uploads
-    # ---------------------------
 
     def upload_file(
         self,
@@ -407,7 +386,6 @@ class FirebaseClient:
             try:
                 self._db.collection("uploads").add(payload)
             except Exception:
-                # upload OK, ale log w DB nie wyszedł — zwracamy payload
                 pass
 
         return payload
@@ -468,10 +446,6 @@ class FirebaseClient:
         if limit:
             return photos[:limit]
         return photos
-
-    # ---------------------------
-    # Devices: claim / unclaim / list
-    # ---------------------------
 
     def claim_device(self, identifier: str, owner_id: str) -> Dict[str, Any]:
         if not self._ready or not self._db:

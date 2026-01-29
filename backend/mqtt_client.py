@@ -1,12 +1,9 @@
 from __future__ import annotations
-
 import json
 import uuid
 import threading
 from typing import Any, Callable, Dict
-
 import paho.mqtt.client as mqtt
-
 from config import Settings
 
 
@@ -25,7 +22,6 @@ def _topics_for_device(device_id: str) -> list[tuple[str, int]]:
 
 
 def build_topics(device_token: str | None = None) -> list[tuple[str, int]]:
-    # Subscribe to all device topics so telemetry works for any paired MAC/token.
     base = "devices/+" if not device_token or device_token == "*" else f"devices/{device_token}"
     return [
         (f"{base}/telemetry/#", 1),

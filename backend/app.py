@@ -12,8 +12,6 @@ from flask import (
 from werkzeug.utils import secure_filename
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_login import LoginManager, login_user, logout_user, login_required, current_user
-
-# Importy modułów projektu
 from camera_handler import handle_camera_chunk, handle_camera_meta
 from config import get_settings
 from firebase_client import FirebaseClient
@@ -35,19 +33,12 @@ DEFAULT_WATER_MAX_DELTA = 10
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "sekretny_klucz_zmien_go_na_produkcji")
-
-# ---- ProxyFix (ngrok/reverse proxy) ----
-# Dzięki temu Flask widzi poprawnie HTTPS i host (X-Forwarded-Proto/Host).
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 
-# ---- Sesje/cookies ----
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-# Pod ngrok masz HTTPS — ustawiamy Secure dynamicznie, żeby lokalnie nie blokować.
-# Jeśli wchodzisz przez https://....ngrok... => request.is_secure True.
 app.config["SESSION_COOKIE_SECURE"] = True
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
 
-# --- KONFIGURACJA FLASK-LOGIN ---
 login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = "login_page"
@@ -73,14 +64,11 @@ def load_user(user_id):
         return User(uid=user_data["uid"], email=user_data["email"])
     return None
 
-
-# --- OBSŁUGA STANU URZĄDZEŃ (MEMORY STATE) ---
 mqtt_client_ref: Any = None
 device_state: Dict[str, Dict[str, Dict[str, Any]]] = {}
 device_state_lock = threading.Lock()
 
 _MAC_HEX_RE = re.compile(r"^[0-9A-F]{12}$")
-
 
 def _normalize_mac_id(value: str | None) -> str | None:
     if not value:
@@ -152,12 +140,10 @@ def _command_sender(device_id: str, payload: Dict[str, Any]) -> bool:
     except Exception:
         return False
 
-# Inicjalizacja Socket.IO
 socketio = create_socketio(app, settings.socketio_cors_origins, _command_sender)
 
 _services_started = False
 _services_lock = threading.Lock()
-
 
 def _start_services() -> None:
     global mqtt_client_ref, _services_started
@@ -173,8 +159,6 @@ def _start_services() -> None:
         _start_flush_timer()
         _services_started = True
 
-
-# --- WORKER DO ZAPISU DO BAZY (DLA WYDAJNOŚCI) ---
 def _start_flush_timer(interval_seconds: int = 5) -> None:
     def loop() -> None:
         while True:
@@ -187,8 +171,6 @@ def _start_flush_timer(interval_seconds: int = 5) -> None:
     thread = threading.Thread(target=loop, daemon=True)
     thread.start()
 
-
-# --- OBSŁUGA MQTT ---
 def handle_mqtt_message(topic: str, payload: str) -> None:
     server_now = datetime.now().astimezone()
     message = build_message(topic, payload)
@@ -274,18 +256,14 @@ def handle_mqtt_message(topic: str, payload: str) -> None:
                     print(f"Błąd uploadu: {e}")
 
 
-# --- PWA / SERVICE WORKER W ROOT SCOPE ---
 @app.route("/sw.js")
 def service_worker():
-    # serwujemy plik SW z /static, ale pod adresem /sw.js (root)
     resp = make_response(send_file(os.path.join("static", "sw.js")))
     resp.headers["Content-Type"] = "application/javascript"
-    # SW nie powinien być cache'owany agresywnie, bo nie będzie się aktualizował
     resp.headers["Cache-Control"] = "no-cache"
     return resp
 
 
-# --- ROUTING ---
 @app.route("/")
 def index():
     if current_user.is_authenticated:
@@ -297,8 +275,6 @@ def login_page():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard_page"))
 
-    # dynamicznie ustaw cookie secure w zależności od protokołu
-    # (ngrok https => True, localhost http => False)
     app.config["SESSION_COOKIE_SECURE"] = bool(request.is_secure)
 
     if request.method == "POST":
@@ -394,8 +370,6 @@ def dashboard_page():
 def serve_capture(filename):
     return send_from_directory(settings.captures_dir, filename)
 
-
-# --- URZĄDZENIA I USTAWIENIA ---
 @app.route("/device/pair", methods=["POST"])
 @login_required
 def pair_device():
@@ -409,7 +383,6 @@ def pair_device():
     result = firebase_client.claim_device(identifier, current_user.id)
 
     if result["ok"]:
-        # Zapisz przyjazną nazwę
         claimed_id = result.get("device_id") or device_id
         try:
             firebase_client._db.collection("devices").document(claimed_id).update({"name": dev_name})
@@ -530,8 +503,6 @@ def gallery(device_id):
         device_photos.sort(key=lambda x: x["ts"], reverse=True)
     return render_template("gallery.html", photos=device_photos, device_id=device_id)
 
-
-# --- API ---
 @app.route("/healthz", methods=["GET"])
 def healthz():
     return jsonify({"status": "ok", "mqtt": mqtt_client_ref is not None})

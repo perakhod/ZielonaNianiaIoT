@@ -2,7 +2,6 @@
 
 {% block content %}
 
-<!-- Header -->
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center mb-4 gap-3 animate-up">
     <div>
         <h1 class="fw-bold text-dark mb-1">Twoje Rośliny</h1>
@@ -17,7 +16,6 @@
 </div>
 
 {% if not devices %}
-    <!-- Empty state -->
     <div class="row justify-content-center align-items-center" style="min-height: 60vh;">
         <div class="col-12 col-md-8 col-lg-6 text-center animate-up">
             <div class="empty-state-container mb-4">
@@ -37,7 +35,6 @@
     </div>
 {% else %}
 
-    <!-- Tabs (devices) -->
     <div class="card-custom p-3 mb-4">
         <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
             <div class="text-muted small fw-bold text-uppercase">
@@ -73,7 +70,6 @@
              data-soil-min="{{ dev.config.soil_min|default(defaults.soil_min) }}"
              data-soil-max="{{ dev.config.soil_max|default(defaults.soil_max) }}">
 
-            <!-- Device header + actions -->
             <div class="d-flex flex-column flex-lg-row justify-content-between align-items-start align-items-lg-center gap-2 mb-3">
                 <div>
                     <h3 class="fw-bold mb-1">{{ dev.name }}</h3>
@@ -93,7 +89,6 @@
                         <i class="fas fa-images me-2"></i>Galeria
                     </a>
 
-                    <!-- Usuń = modal potwierdzenia -->
                     <button class="btn btn-outline-danger rounded-pill fw-bold px-3"
                             data-bs-toggle="modal"
                             data-bs-target="#deleteDeviceModal-{{ dev.dom_id }}">
@@ -103,7 +98,6 @@
             </div>
 
             <div class="row g-4">
-                <!-- Left column: camera + quick actions -->
                 <div class="col-lg-5">
                     <div class="card-custom p-3">
                         <div class="camera-feed-container mb-3 shadow-sm">
@@ -137,10 +131,7 @@
                     </div>
                 </div>
 
-                <!-- Right column: sensors + chart + settings -->
                 <div class="col-lg-7">
-
-                    <!-- Sensors grid -->
                     <div class="card-custom p-3 mb-4">
                         <div class="d-flex align-items-center justify-content-between mb-2">
                             <h5 class="fw-bold mb-0"><i class="fas fa-gauge-high me-2 text-muted"></i>Odczyty</h5>
@@ -190,7 +181,6 @@
                         </div>
                     </div>
 
-                    <!-- Chart -->
                     <div class="card-custom p-4 bg-white mb-4">
                         <h5 class="fw-bold mb-3 text-green">
                             <i class="fas fa-chart-line me-2"></i>Kondycja Rośliny
@@ -199,7 +189,6 @@
                         <div class="text-muted small mt-2">Ostatnie ~30 punktów</div>
                     </div>
 
-                    <!-- Settings -->
                     <div class="card-custom p-4 bg-white shadow-sm">
                         <h5 class="fw-bold mb-4">
                             <i class="fas fa-cog me-2 text-muted"></i>Ustawienia Opieki
@@ -250,7 +239,6 @@
                 </div>
             </div>
 
-            <!-- Delete confirmation modal -->
             <div class="modal fade" id="deleteDeviceModal-{{ dev.dom_id }}" tabindex="-1" aria-hidden="true">
                 <div class="modal-dialog modal-dialog-centered">
                     <div class="modal-content border-0 rounded-4 shadow-lg overflow-hidden">
@@ -289,7 +277,6 @@
 
 {% endif %}
 
-<!-- Pair device modal -->
 <div class="modal fade" id="pairDeviceModal" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 rounded-4 shadow-lg overflow-hidden">
@@ -308,8 +295,6 @@
                         <label class="form-label small fw-bold text-muted">ID URZĄDZENIA (MAC / DEVICE_ID)</label>
                         <div class="input-group">
                             <input type="text" id="device-id-input" name="device_id" class="form-control" required>
-
-                            <!-- BLE UUID-y zgodne z Twoim firmware: service 0xFFF0, char 0xFFF4 -->
                             <button
                                 type="button"
                                 id="btn-ble-device-id"

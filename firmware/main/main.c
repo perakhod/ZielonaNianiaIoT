@@ -35,36 +35,24 @@
 #include "app_config.h"
 #include "app_ble_config.h"
 
-// ====================== KONFIG ======================
-
 static const char *TAG = "MQTT";
 static const char *SUMMARY_TAG = "APP";
 
-#if !APP_CAMERA_ONLY
-// LED status WiFi
 #define LED_GPIO           2
-
-// Urządzenie
 #define PUMP_LED_GPIO       19
 #define BUTTON_GPIO          20
 #define WATER_LEVEL_GPIO     14
 #define SOIL_ADC_GPIO        3
 #define BUZZER_GPIO         21
-#endif
-
 #ifndef BOOT_BUTTON_GPIO
 #define BOOT_BUTTON_GPIO 0
 #endif
-
-// ====================== WIFI ======================
 
 static EventGroupHandle_t s_wifi_event_group;
 #define WIFI_CONNECTED_BIT BIT0
 static volatile bool wifi_connected = false;
 static bool sntp_started = false;
 static esp_netif_t *s_wifi_netif = NULL;
-
-// BLE Wi-Fi provisioning
 static volatile bool s_wifi_has_creds = false;
 static volatile bool s_stop_ble_on_got_ip = false;
 
@@ -75,7 +63,6 @@ typedef enum {
 
 static volatile led_mode_t s_led_mode = LED_MODE_WIFI;
 
-// Called from BLE module
 void app_led_set_ble_mode(bool ble_on)
 {
     s_led_mode = ble_on ? LED_MODE_BLE_CONFIG : LED_MODE_WIFI;
@@ -83,9 +70,6 @@ void app_led_set_ble_mode(bool ble_on)
 
 void app_on_new_wifi_credentials(const char *ssid, const char *pass);
 
-// ====================== STANY ======================
-
-#if !APP_CAMERA_ONLY
 static volatile bool button_pressed = false;
 static volatile uint32_t s_button_isr_count = 0;
 static bool pump_on = false;
@@ -94,31 +78,20 @@ static bool bh1750_ready = false;
 static bool auto_watering = false;
 static bool low_water_buzzer_active = false;
 static bh1750_t bh1750;
-#endif
 
-// ====================== ADC ======================
 
-#if !APP_CAMERA_ONLY
 static adc_oneshot_unit_handle_t adc_handle;
 static adc_channel_t soil_adc_channel;
 static adc_unit_t soil_adc_unit;
 static adc_oneshot_unit_handle_t adc_handle_water;
 static adc_channel_t water_adc_channel;
 static adc_unit_t water_adc_unit;
-#endif
 
-// ====================== BUZZER ======================
-
-#if !APP_CAMERA_ONLY
 #define BUZZER_TIMER   LEDC_TIMER_0
 #define BUZZER_MODE    LEDC_LOW_SPEED_MODE
 #define BUZZER_CH      LEDC_CHANNEL_0
 #define BUZZER_DUTY    512
-#endif
 
-// ====================== UTILS ======================
-
-#if !APP_CAMERA_ONLY
 static void pump_set(bool on)
 {
     pump_on = on;
@@ -184,11 +157,7 @@ static void mqtt_buzzer_cb(const char *mode, int duration_ms)
         ledc_update_duty(BUZZER_MODE, BUZZER_CH);
     }
 }
-#endif
 
-// ====================== GPIO ======================
-
-#if !APP_CAMERA_ONLY
 static void IRAM_ATTR button_isr(void *arg)
 {
     (void)arg;
@@ -214,11 +183,7 @@ static void gpio_init_all(void)
     ESP_LOGI(SUMMARY_TAG, "BUTTON init: gpio=%d pulldown=1 intr=posedge level=%d",
              BUTTON_GPIO, gpio_get_level(BUTTON_GPIO));
 }
-#endif
 
-// ====================== ADC ======================
-
-#if !APP_CAMERA_ONLY
 static void adc_init_sensors(void)
 {
     ESP_ERROR_CHECK(adc_oneshot_io_to_channel(
@@ -350,11 +315,7 @@ static esp_err_t bh1750_init_shared_bus(void)
     ESP_LOGI(TAG, "BH1750 ready at 0x%02X", bh1750.addr);
     return ESP_OK;
 }
-#endif
 
-// ====================== WIFI ======================
-
-#if !APP_CAMERA_ONLY
 static void led_task(void *arg)
 {
     (void)arg;
@@ -363,13 +324,11 @@ static void led_task(void *arg)
 
     while (1) {
         if (s_led_mode == LED_MODE_BLE_CONFIG) {
-            // BLE config mode: LED on steady
             gpio_set_level(LED_GPIO, 1);
             vTaskDelay(pdMS_TO_TICKS(200));
             continue;
         }
 
-        // Wi-Fi mode: blink until IP; off after connected
         if (!wifi_connected) {
             gpio_set_level(LED_GPIO, 1);
             vTaskDelay(pdMS_TO_TICKS(250));
@@ -381,7 +340,6 @@ static void led_task(void *arg)
         }
     }
 }
-#endif
 
 static void wifi_event_handler(void *arg, esp_event_base_t base,
                                int32_t id, void *data)
@@ -404,7 +362,6 @@ static void wifi_event_handler(void *arg, esp_event_base_t base,
         wifi_connected = true;
         xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
 
-        // If BLE provisioning asked to stop after successful reconnect
         if (s_stop_ble_on_got_ip && ble_config_is_running()) {
             ble_config_stop();
             s_stop_ble_on_got_ip = false;
@@ -549,7 +506,6 @@ static void wifi_apply_config_and_connect(const char *ssid, const char *pass)
     }
 }
 
-// Called from BLE module after APPLY
 void app_on_new_wifi_credentials(const char *ssid, const char *pass)
 {
     app_wifi_config_t cfg = {0};
@@ -568,13 +524,11 @@ void app_on_new_wifi_credentials(const char *ssid, const char *pass)
         return;
     }
 
-    // Stop BLE immediately after we successfully reconnect (GOT_IP)
     s_stop_ble_on_got_ip = true;
 
     wifi_apply_config_and_connect(cfg.ssid, cfg.pass);
 }
 
-// BLE starts only after holding BOOT for 2 seconds
 static void button_monitor_task(void *arg)
 {
     (void)arg;
@@ -628,7 +582,6 @@ static void wifi_init(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    // Prefer stored Wi-Fi creds (set via BLE). Fallback to menuconfig.
     app_wifi_config_t wifi_cfg;
     esp_err_t err = app_config_load_wifi(&wifi_cfg);
     bool creds_ok = (err == ESP_OK && wifi_cfg.valid);
@@ -643,17 +596,12 @@ static void wifi_init(void)
     }
 }
 
-// ====================== MAIN ======================
-
 void app_main(void)
 {
     ESP_ERROR_CHECK(app_config_init_nvs());
     ESP_ERROR_CHECK(offline_queue_init());
 
-#if !APP_CAMERA_ONLY
     xTaskCreate(led_task, "led_task", 2048, NULL, 5, NULL);
-
-    // BLE provisioning: long-hold BOOT button
     xTaskCreate(button_monitor_task, "button_monitor_task", 2048, NULL, 5, NULL);
 
     gpio_init_all();
@@ -672,20 +620,14 @@ void app_main(void)
     if (bh1750_err != ESP_OK) {
         ESP_LOGW(TAG, "BH1750 init skipped: %s", esp_err_to_name(bh1750_err));
     }
-#endif
 
-#if APP_CAMERA_ONLY
-    // Even in camera-only build, allow BLE provisioning
     xTaskCreate(button_monitor_task, "button_monitor_task", 2048, NULL, 5, NULL);
-#endif
     esp_err_t cam_err = app_camera_init();
     if (cam_err != ESP_OK) {
         ESP_LOGE(TAG, "Camera init failed: %s", esp_err_to_name(cam_err));
     }
     mqtt_register_camera_cb(app_camera_snapshot);
-#if !APP_CAMERA_ONLY
     mqtt_register_buzzer_cb(mqtt_buzzer_cb);
-#endif
     wifi_init();
 
     EventBits_t bits = xEventGroupWaitBits(s_wifi_event_group, WIFI_CONNECTED_BIT,
@@ -699,13 +641,11 @@ void app_main(void)
 
     mqtt_app_start();
 
-#if !APP_CAMERA_ONLY
     beep(2000, 100);
-#endif
+
 
     while (1) {
         maybe_take_daily_photo();
-#if !APP_CAMERA_ONLY
         int soil_raw = soil_read_raw();
         int soil_level = soil_level_percent(soil_raw);
         int water_raw = water_read_raw();
@@ -795,8 +735,5 @@ void app_main(void)
 
         vTaskDelay(pdMS_TO_TICKS(
             mqtt_get_telemetry_interval_s() * 1000));
-#else
-        vTaskDelay(pdMS_TO_TICKS(1000));
-#endif
     }
 }

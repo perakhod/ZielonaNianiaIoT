@@ -12,7 +12,6 @@ from typing import Any, Dict
 
 import paho.mqtt.client as mqtt
 
-# parametry połączenia z brokerem do ustawienia
 BROKER_HOST = os.getenv("MQTT_HOST", "10.49.161.171")
 BROKER_PORT = int(os.getenv("MQTT_PORT", "1883") or 1883)
 MQTT_USER = os.getenv("MQTT_USER", "b4ad95e3decba61fb2f13bdd7f360fff7ce009e833eece72ba4587c59812cee6")

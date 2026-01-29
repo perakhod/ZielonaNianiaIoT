@@ -5,8 +5,6 @@
 #include "sdkconfig.h"
 #include "mqtt_client.h"
 
-#define APP_CAMERA_ONLY 0
-
 #define MQTT_BROKER_URI CONFIG_APP_MQTT_BROKER_URI
 #ifdef CONFIG_APP_DEVICE_TOKEN
 #define MQTT_DEVICE_TOKEN CONFIG_APP_DEVICE_TOKEN
@@ -74,6 +72,5 @@ const char *mqtt_get_device_id(void);
 const char *mqtt_get_user_hash(void);
 int mqtt_get_last_photo_ymd(void);
 void mqtt_set_last_photo_ymd(int ymd);
-
 void mqtt_set_pump_state(const char *state);
 const char *mqtt_get_pump_state(void);

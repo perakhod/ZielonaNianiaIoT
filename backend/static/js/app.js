@@ -1,5 +1,4 @@
 document.addEventListener("DOMContentLoaded", () => {
-  // ---------- Socket.IO ----------
   const socket = io({
     transports: ["polling"],
     upgrade: false,
@@ -11,7 +10,6 @@ document.addEventListener("DOMContentLoaded", () => {
   socket.on("disconnect", (reason) => console.warn("[socket] disconnected:", reason));
   socket.on("server_ready", (m) => console.log("[socket] server_ready:", m));
 
-  // ---------- Chart config ----------
   const COLORS = {
     soil: { border: "#4CAF50", bg: "rgba(76, 175, 80, 0.1)" },
     water: { border: "#2196F3", bg: "rgba(33, 150, 243, 0.1)" },
@@ -24,7 +22,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const deviceThresholds = {};
   const soilAlertState = {};
 
-  // ---------- Helpers ----------
   function safeText(id, value) {
     const el = document.getElementById(id);
     if (el) el.innerText = value;
@@ -60,7 +57,6 @@ document.addEventListener("DOMContentLoaded", () => {
       if (dataset.label.includes("Światło") && dataMap.light !== undefined) dataset.data.push(dataMap.light);
     });
 
-    // Limit punktów
     if (chart.data.labels.length > 30) {
       chart.data.labels.shift();
       chart.data.datasets.forEach((ds) => ds.data.shift());
@@ -69,7 +65,6 @@ document.addEventListener("DOMContentLoaded", () => {
     chart.update();
   }
 
-  // ---------- Init charts + gallery for each device ----------
   const deviceIdMap = {};
   document.querySelectorAll("[data-device-id]").forEach((pane) => {
     const deviceId = pane.getAttribute("data-device-id");
@@ -148,11 +143,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   });
 
-  // ---------- MQTT messages ----------
   socket.on("mqtt_message", (msg) => {
-    // Debug: widzisz że event przychodzi
-    // (jak nie przychodzi, to problem jest w Socket.IO, nie w UI)
-    // console.log("[mqtt_message]", msg);
 
     if (!msg || !msg.parsed) return;
 
@@ -168,7 +159,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const label = nowLabel();
 
-    // Telemetry topics
     if (topic.includes("telemetry")) {
       const val = typeof data.value === "number" ? data.value : null;
       if (val === null) return;
@@ -203,7 +193,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // ---------- Camera capture event ----------
   socket.on("camera_capture", (capture) => {
     if (capture && capture.filename && capture.device_id) {
       let deviceId = capture.device_id;
@@ -219,13 +208,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // ---------- Commands ----------
   window.sendCommand = (deviceId, command, extra = {}) => {
     const payload = { command, request_id: `${Date.now()}`, ...extra };
     socket.emit("send_command", { device_id: deviceId, payload });
   };
 
-  // ---------- BLE: read Device ID / MAC into input ----------
   const bleBtn = document.getElementById("btn-ble-device-id");
   const deviceIdInput = document.getElementById("device-id-input");
 
@@ -233,11 +220,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!s) return "";
     const trimmed = String(s).trim();
 
-    // Jeśli to MAC (12 hex), ujednolić do formatu AABBCCDDEEFF (bez separatorów).
     const hex = trimmed.replace(/[^0-9a-fA-F]/g, "").toUpperCase();
     if (hex.length === 12) return hex;
 
-    // fallback: zwróć oryginalny tekst
     return trimmed;
   }
 
@@ -247,7 +232,6 @@ document.addEventListener("DOMContentLoaded", () => {
       return null;
     }
 
-    // Chrome bywa wybredny: UUID musi być lower-case (dla 128-bit) lub alias np. 0xfff0
     const svc = String(serviceUuid || "").trim().toLowerCase();
     const chr = String(charUuid || "").trim().toLowerCase();
 
@@ -257,7 +241,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const device = await navigator.bluetooth.requestDevice({
-      // Jedno wywołanie requestDevice na kliknięcie (wymóg user gesture)
       acceptAllDevices: true,
       optionalServices: [svc],
     });
@@ -268,13 +251,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const value = await characteristic.readValue();
 
-    // Spróbuj jako tekst ASCII/UTF-8
     try {
       const decoder = new TextDecoder("utf-8");
       const text = decoder.decode(value.buffer);
       return text.replace(/\0/g, "").trim();
     } catch {
-      // fallback: bajty -> hex
       const bytes = new Uint8Array(value.buffer);
       const hex = Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
       return hex;

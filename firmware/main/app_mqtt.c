@@ -30,17 +30,14 @@ void mqtt_register_camera_cb(mqtt_camera_cb_t cb) { s_camera_cb = cb; }
 static char s_device_id[18] = {0};
 static char s_user_hash[65] = {0};
 
-// zmienić wartość 4 na odpowiedni pin dla pompy
 #ifndef PUMP_GPIO
 #define PUMP_GPIO 19
 #endif
-// zależy od podłączenia pompy: 1 jeśli aktywna wysoka, 0 jeśli aktywna niska
 #ifndef PUMP_ACTIVE_HIGH
 #define PUMP_ACTIVE_HIGH 1
 #endif
 
 #define NVS_NAMESPACE "mqtt_cfg"
-// NVS key names must be <= 15 chars.
 #define NVS_KEY_TELEMETRY_INTERVAL "telemetry_s"
 #define NVS_KEY_TELEMETRY_INTERVAL_OLD "telemetry_interval_s"
 #define NVS_KEY_SOIL_THRESHOLD "soil_threshold"
@@ -202,29 +199,22 @@ static void apply_timezone(const char *tz) {
 }
 
 static void pump_gpio_init(void) {
-#if APP_CAMERA_ONLY
-    ESP_LOGI(TAG, "Pump GPIO init skipped (camera-only build)");
-    return;
-#else
+
     gpio_reset_pin(PUMP_GPIO);
     gpio_set_direction(PUMP_GPIO, GPIO_MODE_OUTPUT);
     gpio_set_level(PUMP_GPIO, PUMP_ACTIVE_HIGH ? 0 : 1);
     ESP_LOGI(TAG, "Pump GPIO initialized on pin %d", PUMP_GPIO);
-#endif
+
 }
 
 static void pump_set_state(const char *state) {
-#if APP_CAMERA_ONLY
-    (void)state;
-    ESP_LOGI(TAG, "Pump control ignored (camera-only build)");
-    return;
-#else
+
     int level = (strcmp(state, "on") == 0) ? 1 : 0;
     if (!PUMP_ACTIVE_HIGH) {
         level = !level;
     }
     gpio_set_level(PUMP_GPIO, level);
-#endif
+
 }
 
 static const char *button_mode_to_string(int mode) {
@@ -656,8 +646,8 @@ static void mqtt_publish_ack(const char *request_id, const char *status, const c
                                          MQTT_TOPIC_ACK,
                                          payload,
                                          len,
-                                         1,  // QoS 1
-                                         0); // retain 0
+                                         1,
+                                         0);
     ESP_LOGI(TAG, "Ack published, msg_id=%d, payload=%s", msg_id, payload);
 }
 
